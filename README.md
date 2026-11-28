@@ -61,6 +61,11 @@ EdgeTraffic-LSTM-DTA/
 │   ├── sn-mathphys.bst
 │   └── figures/
 │
+├── data/                                       # Included paper benchmark datasets
+│   ├── raw/pems04/                             # Caltrans PeMS04 (16992 x 307 x 3) + distance.csv
+│   ├── raw/pems08/                             # Caltrans PeMS08 (17856 x 170 x 3) + distance.csv
+│   └── processed/urban_grid_7d/                # 7-day 10-intersection Urban Grid CSV & NPZ
+│
 ├── src/
 │   ├── stage01_telematic_preprocessing/        # 7-day urban grid simulator, Kalman filter, Hermite splines, scaler
 │   ├── stage02_deep_sequence_lstm/             # Stacked LSTM (64->Dropout->32->BN->Linear), L2-MSE loss
@@ -153,7 +158,7 @@ python -m unittest discover -s tests -v
 # 📜 License, Dataset Ownership & Data Availability
 
 - **Code License (MIT):** The [MIT License](LICENSE) in this repository applies **strictly to the source code and scripts** (`src/`, `tests/`), authored by the manuscript authors.
-- **Third-Party Datasets (Not Author-Owned / Not Under MIT):** Empirical Caltrans PeMS04/PeMS08 measurements are public third-party datasets hosted by the [Caltrans PeMS Data Clearinghouse](https://pems.dot.ca.gov/) and are **not** redistributed in this repository. See [DATA.md](DATA.md) for full provenance and directory layout.
+- **Included Benchmark Datasets:** Both the **Simulated Urban Telematics Grid** (`data/processed/urban_grid_7d/`) and the public **Caltrans PeMS04 / PeMS08** archives (`data/raw/pems04/`, `data/raw/pems08/`, sourced from the [Caltrans PeMS Data Clearinghouse](https://pems.dot.ca.gov/) / ASTGCN benchmark distribution) are included for full reproducibility under their respective public benchmark terms. See [DATA.md](DATA.md) for schemas and provenance.
 
 ---
 

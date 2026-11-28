@@ -10,6 +10,7 @@ from src.stage01_telematic_preprocessing import (
     build_sequence_windows,
     generate_urban_telematics_grid,
     kalman_denoise_1d,
+    load_pems_dataset,
     preprocess_telemetry_grid,
 )
 from src.stage02_deep_sequence_lstm import L2RegularizedMSELoss, LSTMConfig, StackedTrafficLSTM
@@ -53,6 +54,15 @@ class TestEdgeTrafficPipeline(unittest.TestCase):
         x_tr, y_tr = build_sequence_windows(normed[:134], lookback=24, horizon=2)
         self.assertEqual(x_tr.shape[1:], (24, 3))
         self.assertEqual(y_tr.shape, (x_tr.shape[0], 1))
+
+    def test_stage01_included_pems04_pems08_benchmarks(self) -> None:
+        p04, d04 = load_pems_dataset("pems04", "data/raw")
+        self.assertEqual(p04.shape, (16992, 307, 3))
+        self.assertGreater(len(d04), 0)
+
+        p08, d08 = load_pems_dataset("pems08", "data/raw")
+        self.assertEqual(p08.shape, (17856, 170, 3))
+        self.assertGreater(len(d08), 0)
 
     def test_stage02_stacked_lstm_shapes_and_loss(self) -> None:
         cfg = LSTMConfig()

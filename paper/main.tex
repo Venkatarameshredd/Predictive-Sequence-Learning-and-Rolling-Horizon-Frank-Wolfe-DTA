@@ -167,7 +167,7 @@ Each recurrent unit \cite{hochreiter1997lstm} (Fig.~\ref{fig:lstm_cell}) control
 \mathbf{o}_t &= \sigma(\mathbf{W}_o \mathbf{x}_t + \mathbf{U}_o \mathbf{h}_{t-1} + \mathbf{b}_o), & \mathbf{h}_t &= \mathbf{o}_t \odot \tanh(\mathbf{C}_t), \label{eq:state_h}
 \end{align}
 with $\sigma(\cdot)$ denoting the element-wise sigmoid nonlinearity and $\odot$ representing entry-wise product. The additive cell carousel in (\ref{eq:state_c}) sustains gradient flow across extended lookback windows ($T=24$). 
-The two-layer specification has a total of 30,241 parameters, including 24×64 features of the sequence $\mathbf{H}^{(1)}$ produced by Layer~1 with 64 units, and 32 parameters of the context vector ${\bf h}_T^{(2)} \in \mathbb{R}^{32}$ and linear projection $\hat{y}_{t+h} = \mathbf{w}_{\text{out}}^T \mathbf{h}_T^{(2)} + b_{\text{out}}$, produced by Layer~2 with 32 units.
+The two-layer specification has a total of 30,241 parameters, including $24 \times 64$ features of the sequence $\mathbf{H}^{(1)}$ produced by Layer~1 with 64 units, and 32 parameters of the context vector ${\bf h}_T^{(2)} \in \mathbb{R}^{32}$ and linear projection $\hat{y}_{t+h} = \mathbf{w}_{\text{out}}^T \mathbf{h}_T^{(2)} + b_{\text{out}}$, produced by Layer~2 with 32 units.
 
 \begin{figure}[htbp]
 \centering
@@ -250,7 +250,7 @@ Each of the links must have cost > gamma (and no less than gamma) because they a
 \end{proof}
 
 \begin{theorem}[Convergence and Bounded Sub-Optimality]
-Suppose that the network traffic that arises after horizon $\mathcal{T}$ has passed satisfies $\Lambda_{\max} < \sum_{e\in E} C_e$. In a finite number of iterations, the algorithm in Algorithm~\ref{alg:routing} will arrive at an $ \ epsilon$-approximation of the $ \ epsilon$-bounded sub-optimal System Optimum solution $\mathbf{x}^*$ in a reasonable number of steps.
+Suppose that the network traffic that arises after horizon $\mathcal{T}$ has passed satisfies $\Lambda_{\max} < \sum_{e\in E} C_e$. In a finite number of iterations, the algorithm in Algorithm~\ref{alg:routing} will arrive at an $\epsilon$-approximation of the $\epsilon$-bounded sub-optimal System Optimum solution $\mathbf{x}^*$ in a reasonable number of steps.
 \begin{equation}
 \mathcal{J}(\mathbf{x}^*) - \mathcal{J}_{\text{SO}} \le \frac{\kappa_1 \cdot \kappa_2}{1 + \kappa_2} \sum_{e \in E} C_e \left( \frac{\bar{f}_e}{C_e} \right)^{\kappa_2 + 1}, \label{eq:poa_bound}
 \end{equation}

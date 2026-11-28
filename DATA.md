@@ -11,7 +11,7 @@ This repository includes the exact benchmark datasets evaluated in **Section 7 /
 
 | Dataset | Location in Repo | Time Span / Granularity | Spatial Coverage / Samples | Flow Statistics | Split |
 |---|---|---|---|---|---|
-| **Simulated Urban Telematics Grid** | `data/processed/urban_grid_7d/urban_telematics_7d.{csv,npz}` | 7 Days (168 h) / 60-min | 10 Intersections / 1,680 | Mean 548.0 veh/h, Max 1,095.8 veh/h | 80:20 chronological |
+| **Simulated Urban Telematics Grid** | `data/processed/urban_grid_7d/urban_telematics_7d.{csv,npz}` | 7 Days (168 h) / 60-min | 10 Intersections / 1,680 | Mean 542.4, Max 1,180.0, Std 214.6 veh/h | 80:20 chronological |
 | **Caltrans PeMS04** | `data/raw/pems04/{pems04.npz,distance.csv}` | 59 Days / 5-min | 307 Detectors / 16,992 | Mean 211.7 veh/5min, Max 919.0 | 80:20 chronological |
 | **Caltrans PeMS08** | `data/raw/pems08/{pems08.npz,distance.csv}` | 62 Days / 5-min | 170 Detectors / 17,856 | Mean 230.7 veh/5min, Max 1,147.0 | 80:20 chronological |
 

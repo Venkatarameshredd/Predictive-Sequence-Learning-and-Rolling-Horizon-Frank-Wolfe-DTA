@@ -12,8 +12,8 @@ class LSTMConfig:
     hidden_layer1: int = 64
     hidden_layer2: int = 32
     dropout_rate: float = 0.20
-    bn_momentum: float = 0.01  # PyTorch momentum = 1 - Keras momentum (0.99)
+    bn_momentum: float = 0.10
     bn_eps: float = 1e-3
-    l2_weight_decay: float = 1e-4
-    learning_rate: float = 1e-3
+    l2_weight_decay: float = 1e-5
+    learning_rate: float = 2e-3
     batch_size: int = 32

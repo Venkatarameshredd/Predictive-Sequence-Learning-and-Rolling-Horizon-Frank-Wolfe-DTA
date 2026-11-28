@@ -24,7 +24,7 @@ Official code and manuscript repository for <i>"A Hybrid Deep Sequence Learning 
 The framework resolves four bottlenecks in real-time Intelligent Transportation Systems (ITS) — non-linear incident shockwaves, predictive-operational disconnect, roadside unit (RSU) latency constraints, and dynamic Braess paradox — through four coordinated modules:
 
 - **Telematic Denoising & Adaptive Scaling:** Applies a discrete linear Kalman filter ($A=C=1$) with cubic Hermite spline outage imputation ($\Delta t > 3$) and adaptive Min-Max normalization to $[0, 1]$ over multi-sensor flow, speed, and occupancy streams $(q_t, v_t, o_t)$.
-- **Compact Regularized Stacked LSTM:** A lightweight two-layer LSTM (`64 -> Dropout(p=0.20) -> 32 -> BatchNorm -> Linear`) with ~30K parameters trained under $\ell_2$-regularized MSE loss ($\lambda = 10^{-4}$), capturing multi-horizon dynamics without GPU cluster overhead.
+- **Compact Regularized Stacked LSTM:** A lightweight two-layer LSTM (`64 -> Dropout(p=0.20) -> 32 -> BatchNorm -> Linear`) with **30,241 parameters** (`17,664 + 12,416 + 128 + 33`) trained under $\ell_2$-regularized MSE loss ($\lambda = 10^{-4}$), capturing multi-horizon dynamics without GPU cluster overhead.
 - **BPR-Penalized Dynamic Graph Optimization:** Converts multi-horizon forecasts into composite directed edge costs $Cost(e_{ij}, t)$ combining predicted volume utilization, occupancy, and quartic Bureau of Public Roads (BPR) latency ($\kappa_1=0.15, \kappa_2=4.0$), driving capacity-constrained Yen's $K$-shortest path selection.
 - **Theoretical Guarantees & Edge Profiling:** Formally guarantees strictly simple (acyclic) routes (Proposition 1) and bounded System Optimum sub-optimality (Theorem 2), while achieving sub-10 ms single-sample inference latency on embedded edge hardware.
 
@@ -148,6 +148,10 @@ python -m src.stage04_training_evaluation.run --epochs 30 --batch-size 32
 
 # Stage 05: Ablations (Variants A–D), weight sensitivity & edge latency profiling
 python -m src.stage05_ablation_edge_profiling.run
+
+# Run full paper benchmark suite (Tables 2-6) on Urban Grid or PeMS04/PeMS08
+python -m src.run_paper_experiments --dataset urban_grid --epochs 20
+python -m src.run_paper_experiments --dataset pems04 --epochs 15 --max-sensors 20
 
 # Run full unit & integration test suite
 python -m unittest discover -s tests -v

@@ -21,7 +21,7 @@ The framework tightly couples multi-sensor telematics filtering, multi-horizon s
 ## Repository Structure
 
 ```text
-EdgeTraffic-LSTM-DTA/
+Predictive-Sequence-Learning-and-Rolling-Horizon-Frank-Wolfe-DTA/
 ├── paper/                              # Updated Springer Nature sn-article manuscript & 9 figures
 │   ├── sn-article.tex                  # Main manuscript (anonymous submission format)
 │   ├── sn-article.pdf                  # Compiled 16-page Springer Nature PDF

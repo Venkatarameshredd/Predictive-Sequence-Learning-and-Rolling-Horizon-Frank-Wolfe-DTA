@@ -1,1 +1,1 @@
-"""EdgeTraffic-LSTM-DTA modular pipeline package."""
+"""Hybrid Deep Sequence Learning and Rolling-Horizon Frank-Wolfe DTA package."""

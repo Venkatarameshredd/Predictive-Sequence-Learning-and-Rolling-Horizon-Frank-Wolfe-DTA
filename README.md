@@ -1,171 +1,108 @@
-# 🚦 EdgeTraffic-LSTM-DTA
-# Hybrid Deep Sequence Learning and Dynamic Graph Cost-Optimization for Real-Time Edge Traffic Management
+# A Hybrid Deep Sequence Learning and Rolling-Horizon Frank-Wolfe Optimization Framework for Real-Time Urban Traffic Management
 
-<p align="center">
-<img src="https://img.shields.io/badge/Intelligent%20Transport-Smart%20Cities-blue?style=for-the-badge">
-<img src="https://img.shields.io/badge/Sequence%20Model-Stacked%20LSTM-red?style=for-the-badge">
-<img src="https://img.shields.io/badge/Dynamic%20Routing-BPR%20%2B%20Yen%20KSP-green?style=for-the-badge">
-<img src="https://img.shields.io/badge/PyTorch-2.x-orange?style=for-the-badge">
-<img src="https://img.shields.io/badge/Edge%20Latency-%3C10ms-teal?style=for-the-badge">
-</p>
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![PyTorch 2.1+](https://img.shields.io/badge/PyTorch-2.1+-ee4c2c.svg)](https://pytorch.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-<p align="center">
-<b>
-Official code and manuscript repository for <i>"A Hybrid Deep Sequence Learning and Dynamic Graph Cost-Optimization Framework for Real-Time Traffic Management in Edge-Enabled Smart Cities"</i>
-</b>
-</p>
+Complete, reproducible reference implementation, telemetry simulator, experimental outputs, and Springer Nature manuscript (`sn-article` format) for **A Hybrid Deep Sequence Learning and Rolling-Horizon Frank-Wolfe Optimization Framework for Real-Time Urban Traffic Management**.
 
 ---
 
-# 🌟 Overview
+## Architecture Overview
 
-**EdgeTraffic-LSTM-DTA** is an end-to-end, edge-enabled cyber-physical framework that couples regularized deep sequence forecasting with closed-loop dynamic graph path optimization for metropolitan roadway networks.
+The framework tightly couples multi-sensor telematics filtering, multi-horizon sequence forecasting, and strictly convex path-based Dynamic Traffic Assignment (DTA) inside a rolling-horizon closed loop:
 
-The framework resolves four bottlenecks in real-time Intelligent Transportation Systems (ITS) — non-linear incident shockwaves, predictive-operational disconnect, roadside unit (RSU) latency constraints, and dynamic Braess paradox — through four coordinated modules:
-
-- **Telematic Denoising & Adaptive Scaling:** Applies a discrete linear Kalman filter ($A=C=1$) with cubic Hermite spline outage imputation ($\Delta t > 3$) and adaptive Min-Max normalization to $[0, 1]$ over multi-sensor flow, speed, and occupancy streams $(q_t, v_t, o_t)$.
-- **Compact Regularized Stacked LSTM:** A lightweight two-layer LSTM (`64 -> Dropout(p=0.20) -> 32 -> BatchNorm -> Linear`) with **30,241 parameters** (`17,664 + 12,416 + 128 + 33`) trained under $\ell_2$-regularized MSE loss ($\lambda = 10^{-4}$), capturing multi-horizon dynamics without GPU cluster overhead.
-- **BPR-Penalized Dynamic Graph Optimization:** Converts multi-horizon forecasts into composite directed edge costs $Cost(e_{ij}, t)$ combining predicted volume utilization, occupancy, and quartic Bureau of Public Roads (BPR) latency ($\kappa_1=0.15, \kappa_2=4.0$), driving capacity-constrained Yen's $K$-shortest path selection.
-- **Theoretical Guarantees & Edge Profiling:** Formally guarantees strictly simple (acyclic) routes (Proposition 1) and bounded System Optimum sub-optimality (Theorem 2), while achieving sub-10 ms single-sample inference latency on embedded edge hardware.
-
-```text
-Multi-Sensor IoT Telemetry (Flow q_t, Speed v_t, Occupancy o_t)
-        │
-        ▼
-Stage 01: Kalman Filter + Hermite Imputation + Adaptive Min-Max [0,1]
-        │  Lookback Tensor X_t ∈ R^(24 × 3)
-        ▼
-Stage 02: Stacked LSTM (64 units -> Spatial-Temporal Dropout p=0.20 -> 32 units -> BN -> Linear)
-        │  Multi-Horizon Forecasts Ŷ_(t+1:t+H)
-        ▼
-Stage 03: BPR Latency τ_ij(t) & Composite Cost Cost(e_ij, t) -> Yen's K-Shortest Path Pruning
-        │  Optimal Loop-Free Route P* ⊆ E (f_e ≤ C_e)
-        ▼
-Stage 04/05: Multi-Horizon Evaluation, Paired t-Tests, Ablations (A–D) & Edge Latency Profiling
-```
+1. **Scalar Kalman Filtering & PCHIP Outage Imputation (`src/preprocessing.py`):** Denoises raw flow ($q$), speed ($v$), and occupancy ($o$) streams using a 1D linear Kalman filter ($A=C=1$), skips measurement updates on short dropouts ($\le 3$ steps), imputes extended outages ($> 3$ steps) via Piecewise Cubic Hermite Interpolating Polynomial (PCHIP), and applies train-fitted per-link Min-Max normalization.
+2. **Compact Residual Stacked LSTM Forecaster (`src/models.py`):** Processes sliding windows ($T=12$ steps = 3 hours, $d=5$ features: $[\tilde{q}, \tilde{v}, \tilde{o}, \sin(\omega t), \cos(\omega t)]$) through **17,814 trainable parameters** (`LSTM(5 -> 48)` = 10,560 -> `Dropout(0.15)` -> `LSTM(48 -> 24)` = 7,104 -> `Linear(24 -> 6)` + persistence skip = 150) to jointly predict flow and occupancy across **15-, 30-, and 60-minute** horizons.
+3. **Rolling-Horizon Simplicial Frank-Wolfe DTA (`src/routing_dta.py`):** Evaluates exact marginal costs over Bureau of Public Roads (BPR) link latencies, quadratic capacity-balance penalties ($\mu=2.0$), and predicted occupancy weights ($\beta=0.10$), solving a coupled path-based Frank-Wolfe (Simplicial Decomposition with 18-step golden-section line search over $K=5$ Yen loop-free paths per OD pair) with verified monotonicity, $\mathcal{O}(1/m)$ suboptimality convergence, and Lipschitz forecast-perturbation bounds.
 
 ---
 
-# 🏗️ Repository Architecture
+## Repository Structure
 
 ```text
 EdgeTraffic-LSTM-DTA/
-│
-├── README.md
-├── DATA.md
-├── LICENSE
-├── requirements.txt
-├── paper/                                      # Springer Nature manuscript LaTeX source & figures
-│   ├── main.tex
-│   ├── sn-jnl.cls
-│   ├── sn-mathphys.bst
-│   └── figures/
-│
-├── data/                                       # Included paper benchmark datasets
-│   ├── raw/pems04/                             # Caltrans PeMS04 (16992 x 307 x 3) + distance.csv
-│   ├── raw/pems08/                             # Caltrans PeMS08 (17856 x 170 x 3) + distance.csv
-│   └── processed/urban_grid_7d/                # 7-day 10-intersection Urban Grid CSV & NPZ
-│
-├── src/
-│   ├── stage01_telematic_preprocessing/        # 7-day urban grid simulator, Kalman filter, Hermite splines, scaler
-│   ├── stage02_deep_sequence_lstm/             # Stacked LSTM (64->Dropout->32->BN->Linear), L2-MSE loss
-│   ├── stage03_dynamic_graph_routing/          # Directed graph G=(V,E,W), BPR impedance, Yen's K-shortest path pruning
-│   ├── stage04_training_evaluation/            # BPTT Adam trainer, MAE/RMSE/MAPE/R^2 metrics, paired t-tests
-│   └── stage05_ablation_edge_profiling/        # Ablation variants (A–D), (alpha,beta,gamma) grid, edge latency profiler
-│
-└── tests/
-    └── test_pipeline.py                        # Automated unit & integration tests across all 5 stages
+├── paper/                              # Updated Springer Nature sn-article manuscript & 9 figures
+│   ├── sn-article.tex                  # Main manuscript (anonymous submission format)
+│   ├── sn-article.pdf                  # Compiled 16-page Springer Nature PDF
+│   ├── sn-jnl.cls                      # Springer Nature LaTeX document class
+│   ├── sn-mathphys-num.bst             # Bibliography style
+│   ├── references.bib                  # BibTeX bibliography (25 references)
+│   └── figures/                        # Publication-grade 300-DPI figures (fig1..fig9.jpg)
+├── src/                                # Core simulation, forecasting, DTA, & plotting modules
+│   ├── network_sim.py                  # 16-node, 48-link urban arterial grid & 14-day telemetry
+│   ├── preprocessing.py                # Scalar Kalman filter + PCHIP outage imputation
+│   ├── models.py                       # ProposedStackedLSTM (17,814 params) & neural baselines
+│   ├── routing_dta.py                  # Coupled Frank-Wolfe RH-DTA & closed-loop evaluator
+│   ├── run_experiments.py              # End-to-end training, DTA evaluation, ablations & profiling
+│   ├── generate_figures.py             # Generates figures/fig1..fig9.jpg from results/
+│   └── pems_loader.py                  # Optional Caltrans PeMS04 / PeMS08 benchmark archive loader
+├── results/
+│   └── results.json                    # Verified benchmark metrics, ablations, & CPU profiling
+├── data/
+│   └── raw/                            # Optional Caltrans PeMS04 & PeMS08 archives (see DATA.md)
+├── tests/
+│   └── test_pipeline.py                # Unit tests for topology, Kalman/PCHIP, models, & FW DTA
+├── DATA.md                             # Dataset & simulation protocol specification
+├── requirements.txt                    # Python package dependencies
+└── LICENSE                             # MIT License
 ```
 
 ---
 
-# 🔬 Pipeline Stages
+## Key Verified Results
 
-## Stage 01 — Telematic Preprocessing (`src/stage01_telematic_preprocessing`)
-- Generates the 7-day (168 h) 10-intersection **Simulated Urban Telematics Grid** with diurnal morning/evening surges (`urban_grid_generator.py`).
-- Performs recursive discrete linear Kalman denoising (`kalman_filter.py`), cubic Hermite spline imputation for outages $\Delta t > 3$, and adaptive Min-Max scaling (`scaler.py`).
+All numbers below are recorded directly in [`results/results.json`](results/results.json) and match Tables 2–7 of [`paper/sn-article.tex`](paper/sn-article.tex) on the chronological test split (Days 12–14, 16-node / 48-link urban arterial grid).
 
-## Stage 02 — Deep Sequence Learning Engine (`src/stage02_deep_sequence_lstm`)
-- Implements the two-layer stacked LSTM architecture (`stacked_lstm.py`): `Input(24, 3) -> LSTM(64, return_sequences=True) -> Dropout(0.20) -> LSTM(32) -> BatchNorm(momentum=0.99, eps=1e-3) -> Linear(1)`.
-- Trains with $\ell_2$-regularized MSE loss (`losses.py`, $\lambda = 10^{-4}$) and Adam ($\eta = 10^{-3}$, batch size 32).
+### Multi-Horizon Flow Forecasting (Test Split: Days 12–14)
 
-## Stage 03 — Graph-Theoretic Dynamic Path Optimization (`src/stage03_dynamic_graph_routing`)
-- Computes BPR non-linear latency $\tau_{ij}(t) = \tau_{ij}^0 [1 + 0.15 (\hat{q}_{ij}(t)/C_{ij})^4]$ and convex composite cost $Cost(e_{ij},t)$ with default optimum $(\alpha^*, \beta^*, \gamma^*) = (0.40, 0.35, 0.25)$ (`bpr_cost.py`).
-- Runs Algorithm 1 (`yen_pruning.py`) via Yen's loop-free $K$-shortest path search with capacity filtering ($f_e \le C_e$), verifying acyclic path feasibility (Proposition 1).
+| Model | Params | 15m MAE | 30m MAE | 30m RMSE | 30m MAPE | 30m $R^2$ | 60m MAE | Train Time |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Historical Average (HA) | --- | 35.54 | 35.57 | 56.24 | 16.67% | 0.9575 | 35.61 | 0.002 s |
+| AR-Ridge | 366 | 22.81 | 33.58 | 52.23 | 17.19% | 0.9634 | 56.33 | 0.01 s |
+| SVR (RBF) | --- | 14.94 | 17.86 | 28.61 | 9.62% | 0.9890 | 21.90 | 30.55 s |
+| Standard GRU | 8,214 | 20.07 | 26.63 | 41.72 | 13.88% | 0.9766 | 39.82 | 7.99 s |
+| CNN-LSTM | 9,158 | 20.55 | 23.60 | 37.64 | 13.01% | 0.9810 | 28.72 | 6.48 s |
+| STGCN-lite | 6,510 | 28.72 | 29.97 | 49.85 | 15.60% | 0.9666 | 50.38 | 6.41 s |
+| **Kalman-LSTM (Proposed)** | **17,814** | **16.93** | **20.79** | **32.31** | **11.17%** | **0.9860** | **28.60** | **12.69 s** |
 
-## Stage 04 — Training & Empirical Evaluation (`src/stage04_training_evaluation`)
-- Implements BPTT training (`trainer.py`), multi-horizon forecasting metrics (`metrics.py`: MAE, RMSE, MAPE, $R^2$), and two-tailed paired Student's $t$-tests (`statistical_tests.py`).
+### Closed-Loop Dynamic Traffic Assignment ($\eta = 70\%$ Adoption, $\mu = 2.0, \beta = 0.10$)
 
-## Stage 05 — Ablation Study & Edge Profiling (`src/stage05_ablation_edge_profiling`)
-- Evaluates stripped Variants A–D (`ablation_variants.py`: w/o Dropout, Single LSTM, w/o Normalization, w/o Graph Routing), weight sensitivity over $(\alpha, \beta)$ (`sensitivity.py`), and single-sample inference latency & memory footprint (`edge_profiler.py`).
+| Routing Policy | Avg Delay (min) | Avg TT (min) | Total Delay (veh-h) | Peak V/C | V/C Std | Solve Time |
+|---|---:|---:|---:|---:|---:|---:|
+| Unguided Logit-SUE | 0.1667 | 5.740 | 1,949.6 | 1.536 | 0.126 | --- |
+| Static Shortest Path | 0.3303 | 5.832 | 3,863.5 | 1.703 | 0.167 | --- |
+| Myopic Greedy SP | 0.4337 | 5.935 | 5,072.4 | 2.143 | 0.159 | --- |
+| Reactive Frank-Wolfe | 0.1317 | 5.647 | 1,540.8 | 1.503 | 0.130 | 17.34 ms |
+| **Predictive FW (Proposed)** | **0.1312** | **5.647** | **1,534.6** | **1.515** | **0.128** | **17.36 ms** |
+| Oracle FW (Upper Bound) | 0.1303 | 5.646 | 1,524.5 | 1.510 | 0.126 | 17.70 ms |
 
----
+### CPU Latency Profiling (8-Core AMD64 CPU, 2 Threads)
 
-# 📊 Reported Benchmark Summary (Manuscript Table 4)
-
-| Model Architecture | 15-Min MAE | 15-Min RMSE | 30-Min MAE | 30-Min RMSE | 60-Min MAE | 60-Min RMSE | Train Time |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Historical Average (HA) | 38.40 | 54.12 | 41.20 | 58.60 | 46.80 | 65.40 | — |
-| ARIMA $(2,1,2)$ | 28.60 | 41.80 | 33.10 | 47.90 | 39.40 | 55.20 | 4.2 min |
-| SVR (RBF) | 22.10 | 32.40 | 26.50 | 38.20 | 31.80 | 44.60 | 12.8 min |
-| Standard GRU | 15.20 | 22.80 | 17.80 | 26.10 | 22.40 | 32.10 | 3.1 min |
-| CNN-LSTM | 14.10 | 20.90 | 16.20 | 24.30 | 20.10 | 29.80 | 3.8 min |
-| STGCN | 13.50 | 19.80 | 15.10 | 22.40 | 18.20 | 27.10 | 8.5 min |
-| Graph WaveNet | 12.90 | 18.90 | 14.20 | 21.10 | 16.80 | 24.90 | 11.2 min |
-| Aqib *et al.* | 13.80 | 20.40 | 15.80 | 23.50 | 19.40 | 28.60 | 6.4 min |
-| **Proposed LSTM-Graph** | **11.40** | **16.80** | **12.70** | **18.34** | **14.80** | **21.60** | **1.8 min** |
+- **Kalman-LSTM Inference (batch=1 link):** 0.69 ms mean (1.19 ms p95)
+- **Kalman-LSTM Inference (full 48-link step):** 1.53–2.02 ms mean (2.64 ms p95)
+- **Rolling-Horizon Frank-Wolfe Solve:** 17.36 ms mean -> **19.38 ms combined loop**, within a 50 ms real-time municipal actuation budget.
 
 ---
 
-# 📂 Installation
+## Quick Start
 
 ```bash
-git clone https://github.com/Venkatarameshredd/EdgeTraffic-LSTM-DTA.git
-cd EdgeTraffic-LSTM-DTA
-conda create -n edgetraffic python=3.10 -y
-conda activate edgetraffic
+# 1. Install dependencies
 pip install -r requirements.txt
-```
 
-See [DATA.md](DATA.md) for benchmark dataset details and optional Caltrans PeMS placement.
-
----
-
-# ▶️ Running the Pipeline
-
-```bash
-# Stage 01: Generate 7-day urban telemetry, Kalman filter & Min-Max windowing
-python -m src.stage01_telematic_preprocessing.run
-
-# Stage 02: Stacked LSTM architecture & parameter audit
-python -m src.stage02_deep_sequence_lstm.run
-
-# Stage 03: BPR dynamic edge costing & Yen's K-shortest path pruning
-python -m src.stage03_dynamic_graph_routing.run
-
-# Stage 04: End-to-end training & multi-horizon evaluation on simulated grid
-python -m src.stage04_training_evaluation.run --epochs 30 --batch-size 32
-
-# Stage 05: Ablations (Variants A–D), weight sensitivity & edge latency profiling
-python -m src.stage05_ablation_edge_profiling.run
-
-# Run full paper benchmark suite (Tables 2-6) on Urban Grid or PeMS04/PeMS08
-python -m src.run_paper_experiments --dataset urban_grid --epochs 20
-python -m src.run_paper_experiments --dataset pems04 --epochs 15 --max-sensors 20
-
-# Run full unit & integration test suite
+# 2. Run unit tests (topology, Kalman/PCHIP, models, Frank-Wolfe convergence, results check)
 python -m unittest discover -s tests -v
+
+# 3. Re-run the full end-to-end experiment pipeline (writes results/results.json & results/arrays.npz)
+python src/run_experiments.py
+
+# 4. Regenerate publication figures in paper/figures/ (after running experiments)
+python src/generate_figures.py
 ```
 
 ---
 
-# 📜 License, Dataset Ownership & Data Availability
+## License
 
-- **Code License (MIT):** The [MIT License](LICENSE) in this repository applies **strictly to the source code and scripts** (`src/`, `tests/`), authored by the manuscript authors.
-- **Included Benchmark Datasets:** Both the **Simulated Urban Telematics Grid** (`data/processed/urban_grid_7d/`) and the public **Caltrans PeMS04 / PeMS08** archives (`data/raw/pems04/`, `data/raw/pems08/`, sourced from the [Caltrans PeMS Data Clearinghouse](https://pems.dot.ca.gov/) / ASTGCN benchmark distribution) are included for full reproducibility under their respective public benchmark terms. See [DATA.md](DATA.md) for schemas and provenance.
-
----
-
-# 📚 Citation
-
-This repository accompanies a manuscript prepared for Springer Nature (**under peer review**). Citation and DOI details will be updated upon publication.
+Released under the [MIT License](LICENSE).

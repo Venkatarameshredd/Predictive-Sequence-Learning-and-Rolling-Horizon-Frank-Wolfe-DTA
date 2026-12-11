@@ -1,0 +1,428 @@
+%Version 3.1 December 2024
+% Springer Nature Journal Article Template (sn-article)
+
+\documentclass[pdflatex,sn-mathphys-num]{sn-jnl}% Math and Physical Sciences Numbered Reference Style
+
+%%%% Standard Packages
+\usepackage{graphicx}%
+\usepackage{multirow}%
+\usepackage{amsmath,amssymb,amsfonts}%
+\usepackage{amsthm}%
+\usepackage{mathrsfs}%
+\usepackage[title]{appendix}%
+\usepackage{xcolor}%
+\usepackage{textcomp}%
+\usepackage{manyfoot}%
+\usepackage{booktabs}%
+\usepackage{array}%
+\usepackage{algorithm}%
+\usepackage{algorithmicx}%
+\usepackage{algpseudocode}%
+\usepackage{listings}%
+\usepackage{placeins}%
+\usepackage{etoolbox}%
+%%%%
+
+\makeatletter
+\patchcmd{\@maketitle}{\vskip21pt}{\vskip4pt}{}{}
+\patchcmd{\@maketitle}{\vskip20pt}{\vskip10pt}{}{}
+\patchcmd{\@maketitle}{\vskip20pt}{\vskip10pt}{}{}
+\patchcmd{\@maketitle}{\vskip24pt}{\vskip12pt}{}{}
+\patchcmd{\@maketitle}{\vskip24pt}{\vskip10pt}{}{}
+\makeatother
+
+\theoremstyle{thmstyleone}%
+\newtheorem{theorem}{Theorem}[section]%
+\newtheorem{proposition}[theorem]{Proposition}%
+
+\theoremstyle{thmstyletwo}%
+\newtheorem{example}{Example}%
+\newtheorem{remark}{Remark}%
+
+\theoremstyle{thmstylethree}%
+\newtheorem{definition}{Definition}%
+
+\raggedbottom
+
+\begin{document}
+
+\title[Predictive Sequence Learning and Rolling-Horizon Frank-Wolfe DTA]{A Hybrid Deep Sequence Learning and Rolling-Horizon Frank-Wolfe Optimization Framework for Real-Time Urban Traffic Management}
+
+
+\abstract{Real-time urban traffic management requires bridging short-term neural traffic forecasting with closed-loop network-wide route assignment. Standalone deep sequence predictors operate open-loop without routing actuation, whereas greedy shortest-path heuristics ignore multi-vehicle flow coupling and trigger secondary corridor congestion. In this paper, we propose a tightly coupled predictive Rolling-Horizon Dynamic Traffic Assignment (RH-DTA) framework integrating a compact regularized stacked Long Short-Term Memory (LSTM) forecaster with a convex path-based Frank-Wolfe optimizer. Noisy and partially missing loop telemetry is denoised via a scalar discrete Kalman filter with piecewise cubic Hermite spline imputation, scaled independently per link, and augmented with cyclic diurnal phase encodings. A 17,814-parameter residual stacked LSTM jointly predicts link flows and lane occupancies at 15-, 30-, and 60-minute horizons. These forecasts parameterize unguided background flows and occupancy penalties inside a strictly convex system-optimal Bureau of Public Roads (BPR) objective with quadratic load balancing. Algorithm~1 solves this multi-commodity path-flow program via simplicial All-or-Nothing decomposition over $K$-shortest simple paths, providing continuous path-split proportions with provable $\mathcal{O}(1/m)$ convergence and a computable duality-gap certificate. Evaluated on a 14-day, 16-node, 48-link urban arterial grid simulation, the forecaster achieves a 30-minute MAE of 20.79~veh/h ($R^2=0.9860$) in 12.69~s CPU training. At 70\% connected adoption, predictive Frank-Wolfe routing lowers average trip delay by 21.3\% versus unguided Stochastic User Equilibrium and 69.7\% versus myopic single-path routing---within 0.66\% of an oracle bound---at 19.38~ms total CPU cycle latency.}
+
+\keywords{Intelligent Transportation Systems, Dynamic Traffic Assignment, Frank-Wolfe Optimization, Deep Sequence Learning, LSTM, Closed-Loop Routing}
+
+\maketitle
+
+\section{Introduction}\label{sec:intro}
+
+Rapid urbanization intensifies roadway congestion across metropolitan corridors, elevating travel-time uncertainty, fuel consumption, and particulate emissions~\cite{cohen2001,zanella2014}. Although roadside inductive loops, radar detectors, and connected probe vehicles stream continuous multi-channel telemetry, turning raw sensor feeds into reliable real-time route guidance faces four structural obstacles:
+(1)~\textbf{Sensor Noise and Non-Linear Congestion Dynamics}, which degrade stationary linear time-series filters during rapid peak build-ups, packet drops, and incident shockwaves~\cite{williams2003};
+(2)~\textbf{Predictive-Operational Disconnect}, whereby deep neural forecasters minimize offline statistical errors without coupling predictions to a multi-trip routing actuator~\cite{lv2015,sheffi1985};
+(3)~\textbf{Herding and Dynamic Braess Instabilities}, whereby greedy single-path routing shifts all guided vehicles onto one nominal shortest path and induces severe secondary bottlenecks~\cite{peeta2001,wardrop1952}; and
+(4)~\textbf{Real-Time Compute Budgets}, whereby heavy spatio-temporal architectures require substantial hardware footprints unsuitable for low-latency roadside control loops~\cite{satyanarayanan2017}.
+
+To overcome these four barriers coherently, this work makes four aligned contributions:
+\begin{itemize}
+    \item \textbf{Unified Predictive RH-DTA Formulation:} We formulate a strictly convex rolling-horizon multi-commodity path-flow program (Section~\ref{sec:formulation}) that explicitly couples unguided background traffic forecasts with multi-vehicle routing decisions via BPR latencies, occupancy penalties, and quadratic load balancing.
+    \item \textbf{Denoised Multi-Horizon Residual Kalman-LSTM:} We design a compact 17,814-parameter two-layer stacked LSTM with Kalman/Hermite outage filtering, train-fitted per-link scaling, diurnal phase encodings, interleaved dropout ($p=0.15$), and a persistence residual skip connection jointly forecasting flows and occupancies at 15-, 30-, and 60-minute horizons.
+    \item \textbf{Provably Convergent Frank-Wolfe Solver:} Rather than uncoupled single-path selection, Algorithm~\ref{alg:routing} executes simplicial Frank-Wolfe optimization over $K$-shortest simple paths, returning continuous fleet split proportions with a rigorous $\mathcal{O}(1/m)$ optimality bound (Theorem~\ref{thm:fw_conv}) and forecast-error perturbation bound (Proposition~\ref{prop:sensitivity}).
+    \item \textbf{Closed-Loop Validation \& Measured CPU Profiling:} We benchmark open-loop forecasting against six baselines and evaluate closed-loop routing against unguided Stochastic User Equilibrium (SUE), static shortest-path, myopic greedy, reactive Frank-Wolfe, and oracle bounds across penetration sweeps, ablations, and measured CPU runtime profiling.
+\end{itemize}
+
+\section{Related Work}\label{sec:related}
+
+Research in intelligent traffic management spans statistical time-series forecasting, deep spatio-temporal sequence modeling, and dynamic equilibrium assignment~\cite{aqib2019,chiu2011dta}.
+
+\subsection{Classical Time-Series and Shallow Regression}
+Early freeway traffic predictors relied on seasonal ARIMA formulations~\cite{brockwell2002,williams2003,van2018} and recursive state-space Kalman filtering~\cite{ma2015} to smooth short-term detector counts. Non-parametric shallow learners, including support vector regression (SVR) with radial-basis kernels~\cite{smith2002} and gradient-boosted ensembles~\cite{chen2021}, improved non-linear point accuracy over stationary linear models. Nevertheless, kernel learners incur $\mathcal{O}(N_{\text{sv}})$ inference memory scaling with support-vector count and lack native multi-horizon sequence-to-vector representations.
+
+\subsection{Deep Sequence and Spatio-Temporal Neural Networks}
+Recurrent neural architectures based on Long Short-Term Memory (LSTM) and Gated Recurrent Units (GRU)~\cite{hochreiter1997lstm,fu2016} mitigate vanishing gradients over multi-hour lookback horizons. Convolutional-recurrent hybrids (CNN-LSTM)~\cite{lv2015} and spatio-temporal graph convolutional networks such as STGCN~\cite{yu2018stgcn}, Graph WaveNet~\cite{wu2019graphwavenet}, and T-GCN~\cite{zhao2019} capture richer spatial-temporal dependencies. However, most deep forecasters remain open-loop estimators evaluated solely on offline statistical metrics without closed-loop traffic assignment verification.
+
+\subsection{Dynamic Traffic Assignment and Closed-Loop Routing}
+Dynamic Traffic Assignment (DTA) computes time-varying path flows satisfying Wardrop User Equilibrium (UE) or System Optimum (SO) principles~\cite{wardrop1952,sheffi1985,peeta2001,chiu2011dta}. Classical shortest-path algorithms such as Dijkstra~\cite{dijkstra1959} and $A^*$~\cite{hart1968astar} assign all vehicles onto a single minimum-cost path when applied naively without flow splitting, triggering severe flow oscillation under congestion. We unify multi-horizon Kalman-LSTM forecasting with simplicial Frank-Wolfe flow splitting inside a sub-20~ms CPU control loop.
+
+\section{Problem Formulation and Mathematical Model}\label{sec:formulation}
+
+Let the urban road network be represented by a directed weighted graph $G = (V, E)$, where $V$ denotes signalized intersections and $E$ denotes directed arterial links $e = (v_i, v_j)$. Core mathematical symbols and physical units are summarized in Table~\ref{tab:notations}.
+
+\begin{table}[htbp]
+\caption{Mathematical Notation, Domains, and Physical Interpretations}\label{tab:notations}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}llp{5.8cm}@{}}
+\toprule
+\textbf{Symbol} & \textbf{Domain} & \textbf{Physical Interpretation} \\
+\midrule
+$G=(V,E)$ & Graph & Directed urban roadway network ($|V|=16, |E|=48$) \\
+$L_e,\; v_e^{\text{free}}$ & $\mathbb{R}^+$ & Link length (km) and uncongested free-flow speed (km/h) \\
+$C_e,\; \tau_e^0$ & $\mathbb{R}^+$ & Link capacity (veh/h) and free-flow time $60 L_e / v_e^{\text{free}}$ (min) \\
+$q_e(t), v_e(t), o_e(t)$ & $\mathbb{R}^+, [0,1]$ & Observed flow (veh/h), speed (km/h), and lane occupancy at $t$ \\
+$\hat{q}_e(t+h), \hat{o}_e(t+h)$ & $\mathbb{R}^+, [0,1]$ & Multi-horizon LSTM predicted flow and occupancy ($h\in\{1,2,4\}$) \\
+$\mathcal{R},\; D_r(t)$ & Index, $\mathbb{R}^+$ & Set of OD pairs and total demand rate (veh/h) for OD $r$ \\
+$\eta,\; \mathcal{P}_r,\; h_{r,p}$ & $[0,1], \mathbb{R}^+_0$ & Guided penetration, $K$ simple paths, and path flow (veh/h) \\
+$f_e^{\text{bg}},\; f_e(\mathbf{h})$ & $\mathbb{R}^+_0$ & Unguided background link flow and total assigned link flow \\
+$\Phi(\mathbf{h}),\; m_e(f_e)$ & $\mathbb{R}^+$ & Convex system objective and marginal link cost $\partial\Phi/\partial f_e$ \\
+$\mu, \beta$ & $\mathbb{R}^+_0$ & Quadratic load-balancing weight and occupancy penalty weight \\
+\botrule
+\end{tabular*}
+\end{table}
+
+\subsection{Rolling-Horizon Multi-Trip System Optimization}
+At each 15-minute decision epoch $t$, active OD pairs $r \in \mathcal{R}$ generate total demand $D_r(t)$ (veh/h). A connected fraction $\eta \in [0, 1]$ receives multi-path advisories ($\eta D_r(t)$), while unguided vehicles $(1-\eta)D_r(t)$ induce background flow $f_e^{\text{bg}}(t+1)$, predicted ahead via the LSTM forecaster as $\hat{f}_e^{\text{bg}} = (1-\eta)\hat{q}_e(t+1)$. Let $\mathcal{P}_r = \{p_{r,1}, \dots, p_{r,K}\}$ denote $K$ loop-free candidate paths for OD $r$, with guided path flows $h_{r,p} \ge 0$ forming the compact simplex polytope $\Omega_t$:
+\begin{equation}
+\Omega_t = \left\{ \mathbf{h} \ge \mathbf{0} \;\middle|\; \sum_{p \in \mathcal{P}_r} h_{r,p} = \eta D_r(t), \quad \forall r \in \mathcal{R} \right\}, \label{eq:simplex}
+\end{equation}
+which induces affine link flows
+\begin{equation}
+f_e(\mathbf{h}) = \hat{f}_e^{\text{bg}} + \sum_{r \in \mathcal{R}} \sum_{p \in \mathcal{P}_r :\, e \in p} h_{r,p}, \qquad \forall e \in E. \label{eq:link_flow}
+\end{equation}
+Link travel time follows the strictly increasing convex Bureau of Public Roads (BPR) impedance function~\cite{bpr1964}:
+\begin{equation}
+\tau_e(f_e) = \tau_e^0 \left[ 1 + \kappa_1 \left( \frac{f_e}{C_e} \right)^{\kappa_2} \right], \qquad \kappa_1 = 0.15,\; \kappa_2 = 4.0. \label{eq:bpr}
+\end{equation}
+We formulate the rolling-horizon system-optimal routing objective over $\mathbf{h} \in \Omega_t$ as:
+\begin{equation}
+\min_{\mathbf{h} \in \Omega_t} \quad \Phi(\mathbf{h}) = \sum_{e \in E} f_e(\mathbf{h})\,\tau_e\!\big(f_e(\mathbf{h})\big) + \frac{\mu}{2} \sum_{e \in E} \left( \frac{f_e(\mathbf{h})}{C_e} \right)^2 + \beta \sum_{e \in E} \tau_e^0\,\hat{o}_e\,f_e(\mathbf{h}), \label{eq:system_obj}
+\end{equation}
+balancing total system travel time, quadratic link-utilization balancing ($\mu > 0$), and predicted occupancy deterrence ($\beta \ge 0$, $\hat{o}_e = \hat{o}_e(t+1)$). Differentiating~(\ref{eq:system_obj}) with respect to $f_e$ yields the exact marginal link cost:
+\begin{equation}
+m_e(f_e) = \frac{\partial \Phi}{\partial f_e} = \tau_e^0 \left[ 1 + \kappa_1(1 + \kappa_2)\left(\frac{f_e}{C_e}\right)^{\kappa_2} + \beta\,\hat{o}_e \right] + \frac{\mu}{C_e^2}\,f_e. \label{eq:marginal_cost}
+\end{equation}
+By the chain rule, $\partial \Phi / \partial h_{r,p} = \sum_{e \in p} m_e(f_e)$. Crucially, equations~(\ref{eq:simplex})--(\ref{eq:marginal_cost}) couple all OD pairs through shared link flows $f_e(\mathbf{h})$ and produce continuous fleet split proportions $\theta_{r,p}^* = h_{r,p}^* / (\eta D_r(t))$ that prevent herding.
+
+\section{System Architecture and Telemetry Preprocessing}\label{sec:architecture}
+
+Figure~\ref{fig:sys_arch} depicts the five-stage closed-loop architecture executed at each 15-minute interval: (1)~Telemetry Ingestion of link flow, speed, and occupancy $(q_e, v_e, o_e)$ with packet-drop flags; (2)~Kalman Filtering, PCHIP Outage Imputation, and Per-Link Scaling; (3)~Multi-Horizon Stacked LSTM Inference; (4)~Path-Based Frank-Wolfe DTA Optimization; and (5)~Multi-Path Actuation dispatching split proportions $\theta_{r,p}^*$, whose realized BPR flows feed into the next epoch's sensor state.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_system_architecture.jpg}
+\caption{Closed-loop predictive traffic management architecture coupling Kalman-LSTM forecasting with simplicial Frank-Wolfe DTA.}\label{fig:sys_arch}
+\end{figure}
+
+For sensor outages exceeding $\Delta t > 3$ consecutive steps, missing spans are reconstructed via Piecewise Cubic Hermite Interpolating Polynomials (PCHIP) to preserve monotonicity without polynomial overshoot. Each channel is then smoothed recursively by a scalar discrete Kalman filter ($A=C=1$, process variance $Q$, measurement variance $R$):
+\begin{align}
+\hat{z}_t^- &= \hat{z}_{t-1}, & P_t^- &= P_{t-1} + Q, & K_t &= \frac{P_t^-}{P_t^- + R}, \label{eq:kalman_pred} \\
+\hat{z}_t &= \hat{z}_t^- + K_t\,(z_t - \hat{z}_t^-), & P_t &= (1 - K_t)P_t^-, \label{eq:kalman_upd}
+\end{align}
+skipping update~(\ref{eq:kalman_upd}) during short ($\le 3$-step) dropouts so the state estimate propagates cleanly. Because arterial capacities span $<150$~veh/h on outer feeders to $>2,000$~veh/h on central corridors, Min-Max bounds $[x_{e,\min}, x_{e,\max}]$ are fitted \emph{strictly on the training split} independently per link $e$ and channel $x \in \{q, v, o\}$:
+\begin{equation}
+\tilde{x}_e(t) = \frac{x_e(t) - x_{e,\min}}{\max(x_{e,\max} - x_{e,\min},\, \epsilon_x)}, \label{eq:minmax}
+\end{equation}
+preventing test-set leakage while ensuring uniform gradient scaling across heterogeneous link capacities.
+
+\section{Deep Sequence Learning Forecaster}\label{sec:lstm}
+
+At each step $t$, link features $\mathbf{x}_{e,t} = [\tilde{q}_e(t), \tilde{v}_e(t), \tilde{o}_e(t), \sin(\omega t), \cos(\omega t)]^\top \in \mathbb{R}^5$ ($\omega = 2\pi / 96$) over lookback $T = 12$ steps (3~hours) feed a compact two-layer residual LSTM (Fig.~\ref{fig:lstm_cell}, Table~\ref{tab:layer_specs}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_lstm_cell_anatomy.jpg}
+\caption{LSTM gating pathways and two-layer stacked residual architecture (17,814 parameters) outputting 15-, 30-, and 60-min flow and occupancy forecasts.}\label{fig:lstm_cell}
+\end{figure}
+
+Each recurrent unit updates cell state $\mathbf{C}_t$ and hidden state $\mathbf{h}_t$ via forget, input, candidate, and output gates~\cite{hochreiter1997lstm}:
+\begin{align}
+\mathbf{f}_t &= \sigma(\mathbf{W}_f\mathbf{x}_t + \mathbf{U}_f\mathbf{h}_{t-1} + \mathbf{b}_f), &
+\mathbf{i}_t &= \sigma(\mathbf{W}_i\mathbf{x}_t + \mathbf{U}_i\mathbf{h}_{t-1} + \mathbf{b}_i), \label{eq:lstm_gates} \\
+\tilde{\mathbf{C}}_t &= \tanh(\mathbf{W}_c\mathbf{x}_t + \mathbf{U}_c\mathbf{h}_{t-1} + \mathbf{b}_c), &
+\mathbf{C}_t &= \mathbf{f}_t \odot \mathbf{C}_{t-1} + \mathbf{i}_t \odot \tilde{\mathbf{C}}_t, \label{eq:lstm_cell} \\
+\mathbf{o}_t &= \sigma(\mathbf{W}_o\mathbf{x}_t + \mathbf{U}_o\mathbf{h}_{t-1} + \mathbf{b}_o), &
+\mathbf{h}_t &= \mathbf{o}_t \odot \tanh(\mathbf{C}_t). \label{eq:lstm_out}
+\end{align}
+Layer~1 ($48$ units) passes its full sequence through interleaved dropout ($p=0.15$)~\cite{srivastava2014dropout} to Layer~2 ($24$ units). A linear head adds multi-horizon residual increments directly to current normalized flow and occupancy:
+\begin{equation}
+\hat{\mathbf{y}}_{e,t} = \begin{bmatrix} \tilde{q}_e(t)\mathbf{1}_3 \\ \tilde{o}_e(t)\mathbf{1}_3 \end{bmatrix} + \mathbf{W}_{\text{out}}\mathbf{h}_T^{(2)} + \mathbf{b}_{\text{out}} \in \mathbb{R}^6, \label{eq:res_head}
+\end{equation}
+jointly yielding $[\hat{q}_e(t+1,2,4), \hat{o}_e(t+1,2,4)]$, trained via Adam~\cite{kingma2014adam} ($\eta = 4\times 10^{-3}$, cosine annealing over 22 epochs, weight decay $10^{-5}$, batch 512) under MSE loss.
+
+\begin{table}[htbp]
+\caption{Verified PyTorch Architecture of the Residual Stacked LSTM}\label{tab:layer_specs}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}cl>{\raggedright\arraybackslash}p{4.8cm}cr@{}}
+\toprule
+\textbf{Idx} & \textbf{Layer Type} & \textbf{Configuration} & \textbf{Output} & \textbf{Params} \\
+\midrule
+0 & Input Window & Lookback $T=12$, $d=5$ features & $(12, 5)$ & 0 \\
+1 & LSTM Layer 1 & 48 units, return full sequence & $(12, 48)$ & 10,560 \\
+2 & Dropout & Interleaved masking, rate $p=0.15$ & $(12, 48)$ & 0 \\
+3 & LSTM Layer 2 & 24 units, final hidden state & $(24)$ & 7,104 \\
+4 & Linear + Skip & $\mathbb{R}^{24} \to \mathbb{R}^6$ + $(\tilde{q}_t, \tilde{o}_t)$ skip & $(6)$ & 150 \\
+\midrule
+\multicolumn{2}{@{}l}{\textbf{Total / Training}} & \multicolumn{3}{@{}p{7.8cm}@{}}{17,814 params; Adam ($\eta=4\times 10^{-3}$, CosineLR, 22 epochs, batch 512)} \\
+\botrule
+\end{tabular*}
+\end{table}
+
+\section{Rolling-Horizon Frank-Wolfe Optimization and Analysis}\label{sec:graph}
+
+Figure~\ref{fig:road_net} shows the 16-junction, 48-directed-link urban arterial grid $G=(V,E)$ comprising inner CBD corridors ($C_e = 1,400$~veh/h, $L_e = 0.90$~km), secondary arterials ($1,200$~veh/h, $1.15$~km), and outer feeders ($1,000$~veh/h, $1.40$~km).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.72\textwidth]{figures/fig3_road_network.jpg}
+\caption{16-junction, 48-directed-link urban arterial grid $G=(V,E)$ showing CBD corridors, secondary arterials, and outer feeder links.}\label{fig:road_net}
+\end{figure}
+
+\subsection{Coupled Path-Based Frank-Wolfe Algorithm and Theoretical Guarantees}
+At each epoch $t$, Algorithm~\ref{alg:routing} initializes feasible path flows $\mathbf{h}^{(0)} \in \Omega_t$, evaluates exact marginal link costs~(\ref{eq:marginal_cost}), solves a simultaneous All-or-Nothing (AON) subproblem over $K$ simple paths $\mathcal{P}_r$ for all OD pairs $r \in \mathcal{R}$, evaluates the Frank-Wolfe duality gap $G^{(m)}$, and performs exact 1D golden-section line search on $\lambda_m \in [0, 1]$.
+
+\begin{algorithm}[htbp]
+\caption{Predictive Rolling-Horizon Frank-Wolfe Dynamic Traffic Assignment}\label{alg:routing}
+\small
+\begin{algorithmic}[1]
+\Require Graph $G=(V,E)$, OD pairs $\mathcal{R}$, simple paths $\{\mathcal{P}_r\}$, demands $\{D_r(t)\}$, penetration $\eta$, max iters $M$, tolerance $\varepsilon$.
+\Ensure Optimal path-flow split proportions $\{\theta_{r,p}^*\}_{r\in\mathcal{R},\, p\in\mathcal{P}_r}$.
+\State Denoise telemetry via~(\ref{eq:kalman_pred})--(\ref{eq:kalman_upd}) and scale per link via~(\ref{eq:minmax});
+\State Forecast $(\hat{q}_e(t+1), \hat{o}_e(t+1)) \leftarrow f_\theta(\mathbf{X}_t)$; set $\hat{f}_e^{\text{bg}} \leftarrow (1-\eta)\hat{q}_e(t+1)$ ($\forall e \in E$);
+\State Initialize $h_{r,p_0}^{(0)} \leftarrow \eta D_r(t)$ on free-flow shortest path $p_0 \in \mathcal{P}_r$ ($\forall r$), inducing $\mathbf{f}_{\text{guid}}^{(0)}$;
+\For{$m = 0, 1, \dots, M-1$}
+    \State Set $\mathbf{f}^{(m)} \leftarrow \hat{\mathbf{f}}^{\text{bg}} + \mathbf{f}_{\text{guid}}^{(m)}$ and compute marginal costs $m_e(f_e^{(m)})$ via~(\ref{eq:marginal_cost});
+    \State \textbf{AON Subproblem:} $\forall r \in \mathcal{R}$, select $p_r^* = \arg\min_{p \in \mathcal{P}_r} \sum_{e \in p} m_e(f_e^{(m)})$; set $y_{r,p}^{(m)} = \eta D_r(t)\mathbb{I}[p=p_r^*]$ and auxiliary flows $\hat{\mathbf{f}}_{\text{guid}}^{(m)}$;
+    \State Compute duality gap $G^{(m)} \leftarrow \langle \mathbf{m}(\mathbf{f}^{(m)}),\, \mathbf{f}_{\text{guid}}^{(m)} - \hat{\mathbf{f}}_{\text{guid}}^{(m)} \rangle$;
+    \If{$G^{(m)} / \Phi(\mathbf{h}^{(m)}) \le \varepsilon$ and $m \ge 2$} \textbf{break}; \EndIf
+    \State Find exact step $\lambda_m \in \arg\min_{\lambda \in [0,1]} \Phi\!\big((1-\lambda)\mathbf{h}^{(m)} + \lambda\mathbf{y}^{(m)}\big)$ via golden-section search;
+    \State Update $\mathbf{h}^{(m+1)} \leftarrow (1-\lambda_m)\mathbf{h}^{(m)} + \lambda_m\mathbf{y}^{(m)}$ and $\mathbf{f}_{\text{guid}}^{(m+1)} \leftarrow (1-\lambda_m)\mathbf{f}_{\text{guid}}^{(m)} + \lambda_m\hat{\mathbf{f}}_{\text{guid}}^{(m)}$;
+\EndFor
+\State Set $\theta_{r,p}^* \leftarrow h_{r,p}^{(m)} / (\eta D_r(t))$ and broadcast advisories; \Return $\{\theta_{r,p}^*\}$.
+\end{algorithmic}
+\end{algorithm}
+
+\begin{proposition}[Strict Cost Positivity and Acyclic Subproblem Support]\label{prop:acyclic}
+For $\tau_e^0 > 0$, $\mu \ge 0$, $\beta \ge 0$, and $f_e \ge 0$, marginal costs satisfy $m_e(f_e) \ge \tau_e^0 > 0$ ($\forall e \in E$). Thus any walk containing a cycle $\mathcal{C}$ has strictly higher cost than the cycle-removed walk by $\ge \sum_{e\in\mathcal{C}} \tau_e^0 > 0$, so every AON path over $G$ is strictly acyclic.
+\end{proposition}
+\begin{proof}
+Since $f_e, \hat{o}_e \ge 0$ and $\kappa_1, \kappa_2 > 0$, (\ref{eq:marginal_cost}) yields $m_e(f_e) \ge \tau_e^0 > 0$. Removing any cycle $\mathcal{C}$ from an $s$--$d$ walk yields a valid shorter walk reduced in cost by $\sum_{e\in\mathcal{C}} m_e(f_e) \ge \sum_{e\in\mathcal{C}} \tau_e^0 > 0$.
+\end{proof}
+
+\begin{theorem}[Convergence and $\mathcal{O}(1/m)$ Suboptimality Bound]\label{thm:fw_conv}
+Let $\mathcal{F}_t = \{ \mathbf{f}(\mathbf{h}) : \mathbf{h} \in \Omega_t \}$ be the compact convex link-flow polytope with $f_{\max} = \max_e \hat{f}_e^{\text{bg}} + \eta \sum_r D_r(t)$ and Euclidean diameter $D_{\mathcal{F}} = \sup_{\mathbf{u},\mathbf{v}\in\mathcal{F}_t} \|\mathbf{u}-\mathbf{v}\|_2$. Let $\Phi^* = \min_{\mathbf{h} \in \Omega_t} \Phi(\mathbf{h})$. Then Algorithm~\ref{alg:routing} generates monotonically non-increasing iterates satisfying:
+\begin{equation}
+\Phi(\mathbf{h}^{(m)}) - \Phi^* \le G^{(m)}, \qquad \text{and} \qquad \Phi(\mathbf{h}^{(m)}) - \Phi^* \le \frac{2\,L_\Phi\,D_{\mathcal{F}}^2}{m + 2} \qquad \forall m \ge 1, \label{eq:fw_bound}
+\end{equation}
+where the gradient Lipschitz constant $L_\Phi$ over $\mathcal{F}_t$ is
+\begin{equation}
+L_\Phi = \max_{e \in E} \left[ \tau_e^0\,\frac{\kappa_1 \kappa_2(\kappa_2 + 1)}{C_e^{\kappa_2}} f_{\max}^{\kappa_2 - 1} + \frac{\mu}{C_e^2} \right]. \label{eq:lipschitz}
+\end{equation}
+\end{theorem}
+\begin{proof}
+Each link term $\psi_e(f_e) = f_e \tau_e(f_e) + \frac{\mu}{2}(f_e/C_e)^2 + \beta \tau_e^0 \hat{o}_e f_e$ is $C^2$ on $[0, f_{\max}]$ with $\psi_e''(f_e) = \tau_e^0 \frac{\kappa_1\kappa_2(\kappa_2+1)}{C_e^{\kappa_2}} f_e^{\kappa_2 - 1} + \frac{\mu}{C_e^2} \ge 0$. Thus $\Phi$ is convex in $\mathbf{f}$ with $L_\Phi$-Lipschitz gradient on compact convex $\mathcal{F}_t$. By convexity, $\Phi(\mathbf{f}^{(m)}) - \Phi^* \le \langle \nabla\Phi(\mathbf{f}^{(m)}), \mathbf{f}^{(m)} - \mathbf{f}^* \rangle \le G^{(m)}$. By $L_\Phi$-smoothness and exact line search versus $\gamma_m = \frac{2}{m+2}$, $\Phi(\mathbf{f}^{(m+1)}) - \Phi^* \le (1-\gamma_m)(\Phi(\mathbf{f}^{(m)}) - \Phi^*) + \frac{\gamma_m^2 L_\Phi D_{\mathcal{F}}^2}{2}$; induction over $m \ge 1$ yields~(\ref{eq:fw_bound}).
+\end{proof}
+
+\begin{proposition}[Forecast-Error Perturbation Bound]\label{prop:sensitivity}
+For fixed occupancy weights $\hat{o}_e$, let $\Phi_{\text{real}}(\mathbf{h}; \mathbf{f}^{\text{bg}})$ denote the system objective under true background flows $\mathbf{f}^{\text{bg}}$, and let $\mathbf{h}_{\text{pred}}^* \in \arg\min_{\Omega_t} \Phi_{\text{real}}(\mathbf{h}; \hat{\mathbf{f}}^{\text{bg}})$. Setting $f_{\max}' = \max_e \max(f_e^{\text{bg}}, \hat{f}_e^{\text{bg}}) + \eta \sum_r D_r(t)$ and $M_{\text{lip}} = \max_e m_e(f_{\max}')$, the realized suboptimality obeys:
+\begin{equation}
+\Phi_{\text{real}}(\mathbf{h}_{\text{pred}}^*; \mathbf{f}^{\text{bg}}) - \Phi_{\text{real}}(\mathbf{h}_{\text{oracle}}^*; \mathbf{f}^{\text{bg}}) \le 2\,M_{\text{lip}}\,\|\hat{\mathbf{f}}^{\text{bg}} - \mathbf{f}^{\text{bg}}\|_1. \label{eq:forecast_pert}
+\end{equation}
+\end{proposition}
+\begin{proof}
+Since $|\partial \Phi_{\text{real}} / \partial f_e^{\text{bg}}| = m_e(f_e^{\text{bg}} + f_e^{\text{guid}}(\mathbf{h})) \le M_{\text{lip}}$ along the segment between $\mathbf{f}^{\text{bg}}$ and $\hat{\mathbf{f}}^{\text{bg}}$, H\"older's inequality and the mean value theorem give $|\Phi_{\text{real}}(\mathbf{h}; \mathbf{f}^{\text{bg}}) - \Phi_{\text{real}}(\mathbf{h}; \hat{\mathbf{f}}^{\text{bg}})| \le M_{\text{lip}} \|\hat{\mathbf{f}}^{\text{bg}} - \mathbf{f}^{\text{bg}}\|_1$ uniformly on $\Omega_t$. Combining this bound at $\mathbf{h}_{\text{pred}}^*$ and $\mathbf{h}_{\text{oracle}}^*$ with $\Phi_{\text{real}}(\mathbf{h}_{\text{pred}}^*; \hat{\mathbf{f}}^{\text{bg}}) \le \Phi_{\text{real}}(\mathbf{h}_{\text{oracle}}^*; \hat{\mathbf{f}}^{\text{bg}})$ yields~(\ref{eq:forecast_pert}).
+\end{proof}
+
+\noindent\textbf{Complexity:} LSTM inference scales linearly as $\mathcal{O}(|E|)$; offline Yen's $K$-path precomputation takes $\mathcal{O}(|\mathcal{R}| K |V|(|E|+|V|\log|V|))$, and each Frank-Wolfe step runs in $\mathcal{O}(|E| + |\mathcal{R}|K\bar{L})$ time.
+
+\section{Experimental Setup and Simulation Protocol}\label{sec:experiments}
+
+Experiments run in Python/PyTorch on the 16-node, 48-link urban grid (Fig.~\ref{fig:road_net}) over 14 days at $\Delta t = 15$-min resolution ($1,344 \times 48 = 64,512$ samples; Table~\ref{tab:dataset_stats}, Fig.~\ref{fig:telematics_7d}). Twelve cross-network OD pairs generate bimodal morning (08:00--09:30) and evening (17:30--19:00) surges, weekend moderation (78\% intensity), AR(1) stochastic demand variations, a Day~12 morning $+22\%$ demand surge, and a Day~12 afternoon $-40\%$ capacity-drop incident on Links 18--19. Historical telemetry is generated under unguided Logit-SUE loading ($\theta=0.85$, 12 MSA iterations) with Gaussian measurement noise ($\sigma_q=16$) and $4.06\%$ missing packets.
+
+\begin{table}[htbp]
+\caption{Summary of Simulated 14-Day Urban Grid Telemetry and Chronological Split}\label{tab:dataset_stats}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lc@{}}
+\toprule
+\textbf{Dataset / Simulation Attribute} & \textbf{Urban Arterial Grid Specification} \\
+\midrule
+Network Topology & 16 Junctions, 48 Directed Links, 12 OD Pairs \\
+Time Span / Resolution & 14 Days (1,344 intervals) / 15-min ($\Delta t = 15$ min) \\
+Total Observations & 64,512 ($1,344 \times 48$) \\
+Mean / Max / Std Link Flow & 252.08 / 2,103.70 / 290.25 veh/h \\
+Sensor Noise \& Dropouts & Gaussian noise ($\sigma_q=16$) + 4.06\% missing rate \\
+Split (Train / Val / Test) & Days 1--9 (864) / Days 10--11 (192) / Days 12--14 (288) \\
+\botrule
+\end{tabular*}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_telematics_profiles.jpg}
+\caption{Seven-day multi-sensor telemetry profiles across representative link tiers with Kalman + PCHIP denoising inset.}\label{fig:telematics_7d}
+\end{figure}
+
+We benchmark Kalman-LSTM against Historical Average (\textbf{HA}), \textbf{AR-Ridge}, RBF-\textbf{SVR}~\cite{smith2002}, Standard \textbf{GRU}~\cite{fu2016}, 1D-\textbf{CNN-LSTM}~\cite{lv2015}, and \textbf{STGCN-lite}~\cite{yu2018stgcn} using MAE, RMSE, active-link MAPE ($y_k \ge 50$~veh/h), and $R^2$. Across the 284 held-out test windows (Days~12--14), closed-loop routing evaluates six policies for guided demand $\eta D_r(t)$ against unguided SUE background $(1-\eta)D_r(t)$: \textbf{Unguided SUE}, \textbf{Static Shortest Path}, \textbf{Myopic Greedy Shortest Path}, \textbf{Reactive Frank-Wolfe}, \textbf{Proposed Predictive Frank-Wolfe}, and \textbf{Oracle Frank-Wolfe}, computing realized delay strictly from actual link flows $f_e^{\text{real}} = f_e^{\text{bg,real}} + f_e^{\text{guided}}$ via~(\ref{eq:bpr}).
+
+\section{Empirical Results and Discussion}\label{sec:results}
+
+\subsection{Multi-Horizon Forecasting Performance}
+Table~\ref{tab:baseline_performance} shows that Proposed Kalman-LSTM achieves the lowest error among all neural architectures across 15-, 30-, and 60-minute horizons (30-min MAE: 20.79~veh/h, $R^2=0.9860$) while training in 12.69~s on CPU. Paired two-tailed Student's $t$-tests on 30-min absolute errors confirm significant gains over HA ($t=-47.51$), AR-Ridge ($t=-49.45$), STGCN-lite ($t=-31.28$), GRU ($t=-30.64$, all $p < 10^{-16}$), and CNN-LSTM ($t=-13.41, p = 9.9\times 10^{-41}$). Non-parametric kernel SVR achieves strong stationary point MAE (17.86~veh/h), but requires $2.4\times$ longer training (30.55~s even on a 4,000-row subsample) and unbounded support-vector memory, whereas Kalman-LSTM provides a fixed 17,814-parameter footprint. Figures~\ref{fig:conv_and_fit}--\ref{fig:flow_and_res} confirm smooth 22-epoch convergence, tight regression alignment ($R^2=0.9860$, slope $1.008$), accurate 24-h peak tracking, and symmetric residuals ($\mu=-5.36$, $\sigma=31.9$~veh/h).
+
+\begin{table}[htbp]
+\caption{Multi-Horizon Forecasting Comparison on Held-Out Test Split (Days 12--14)}\label{tab:baseline_performance}
+\fontsize{6.0pt}{7.4pt}\selectfont
+\setlength{\tabcolsep}{0.6pt}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lccccccccccc@{}}
+\toprule
+\multirow{2}{*}{\textbf{Model}} & \multirow{2}{*}{\textbf{Params}} & \multicolumn{3}{c}{\textbf{15-Min Horizon}} & \multicolumn{3}{c}{\textbf{30-Min Horizon}} & \multicolumn{3}{c}{\textbf{60-Min Horizon}} & \textbf{Train} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}\cmidrule(lr){9-11}
+ & & \textbf{MAE} & \textbf{RMSE} & \textbf{MAPE} & \textbf{MAE} & \textbf{RMSE} & \textbf{MAPE} & \textbf{MAE} & \textbf{RMSE} & \textbf{MAPE} & \textbf{Time} \\
+\midrule
+HA & --- & 35.54 & 56.23 & 16.63\% & 35.57 & 56.24 & 16.67\% & 35.61 & 56.25 & 16.73\% & 0.002 s \\
+AR-Ridge & 366 & 22.81 & 35.36 & 11.81\% & 33.58 & 52.23 & 17.19\% & 56.33 & 86.20 & 29.63\% & 0.01 s \\
+SVR (RBF)~\cite{smith2002} & --- & \textbf{14.94} & \textbf{23.11} & \textbf{8.30\%} & \textbf{17.86} & \textbf{28.61} & \textbf{9.62\%} & \textbf{21.90} & \textbf{36.02} & \textbf{11.48\%} & 30.55 s \\
+Standard GRU~\cite{fu2016} & 8,214 & 20.07 & 31.10 & 10.58\% & 26.63 & 41.72 & 13.88\% & 39.82 & 62.52 & 20.07\% & 7.99 s \\
+CNN-LSTM~\cite{lv2015} & 9,158 & 20.55 & 32.02 & 11.59\% & 23.60 & 37.64 & 13.01\% & 28.72 & 45.77 & 15.83\% & 6.48 s \\
+STGCN-lite~\cite{yu2018stgcn} & 6,510 & 28.72 & 47.40 & 15.20\% & 29.97 & 49.85 & 15.60\% & 50.38 & 84.75 & 23.71\% & 6.41 s \\
+\midrule
+\textbf{Kalman-LSTM (Prop.)} & \textbf{17,814} & \textbf{16.93} & \textbf{25.34} & \textbf{9.54\%} & \textbf{20.79} & \textbf{32.31} & \textbf{11.17\%} & \textbf{28.60} & \textbf{47.92} & \textbf{14.60\%} & \textbf{12.69 s} \\
+\botrule
+\end{tabular*}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig5_convergence_and_fit.jpg}
+\caption{Training convergence and test accuracy: (a)~22-epoch MSE decay; (b)~30-min predicted vs.\ observed flow ($R^2 = 0.9860$, $m=1.008$).}\label{fig:conv_and_fit}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig6_tracking_and_residuals.jpg}
+\caption{Temporal fidelity and error structure: (a)~24-h tracking on Link~18 with 95\% band; (b)~30-min residual distribution across all 48 links.}\label{fig:flow_and_res}
+\end{figure}
+
+\subsection{Closed-Loop Dynamic Traffic Assignment Results}
+Figure~\ref{fig:fw_and_routing}a directly verifies Theorem~\ref{thm:fw_conv}: the objective $\Phi$ drops monotonically from $55.35\times 10^3$ to $46.55\times 10^3$ within 25 iterations while the relative duality gap $G^{(m)}/\Phi$ decays from $63.25\%$ to $1.91\%$. Table~\ref{tab:routing_comparison} and Fig.~\ref{fig:fw_and_routing}b compare policies at $\eta = 70\%$ adoption ($\mu=2.0, \beta=0.10$). Myopic Greedy single-path routing induces severe herding instability, raising average delay to 0.4337~min (+160\% vs.\ Unguided SUE) and spiking peak V/C to 2.143. Proposed Predictive Frank-Wolfe lowers average delay by \textbf{21.3\%} vs.\ Unguided SUE, \textbf{60.3\%} vs.\ Static SP, and \textbf{69.7\%} vs.\ Myopic Greedy---achieving within \textbf{0.66\%} of the Oracle perfect-foresight bound (1,534.6 vs.\ 1,524.5~veh-h). Across $\eta \in [0\%, 100\%]$ (Fig.~\ref{fig:pen_and_ablation}a), peak-hour delay drops monotonically (10.7\% at $\eta=30\%$, 18.7\% at $\eta=70\%$, 22.5\% at $\eta=100\%$), while fixed $\mu=2.0$ causes mild midday detours above $\eta=80\%$ ($-2.1\%$ at $\eta=100\%$), motivating congestion-gated $\mu(t)$ in future extensions.
+
+\begin{table}[htbp]
+\caption{Closed-Loop Network Routing Performance ($\eta = 70\%$ Adoption, Days 12--14)}\label{tab:routing_comparison}
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lcccccc@{}}
+\toprule
+\multirow{2}{*}{\textbf{Routing Policy}} & \textbf{Avg Delay} & \textbf{Avg TT} & \textbf{Total Delay} & \textbf{Peak} & \textbf{V/C} & \textbf{Solve} \\
+ & \textbf{(min)} & \textbf{(min)} & \textbf{(veh-h)} & \textbf{V/C} & \textbf{Std} & \textbf{Time} \\
+\midrule
+Unguided Logit-SUE & 0.1667 & 5.740 & 1,949.6 & 1.536 & 0.126 & --- \\
+Static Shortest Path & 0.3303 & 5.832 & 3,863.5 & 1.703 & 0.167 & --- \\
+Myopic Greedy SP & 0.4337 & 5.935 & 5,072.4 & 2.143 & 0.159 & --- \\
+Reactive Frank-Wolfe & 0.1317 & 5.647 & 1,540.8 & 1.503 & 0.130 & 17.34 ms \\
+\textbf{Predictive FW (Prop.)} & \textbf{0.1312} & \textbf{5.647} & \textbf{1,534.6} & \textbf{1.515} & \textbf{0.128} & \textbf{17.36 ms} \\
+Oracle FW (Upper Bound) & 0.1303 & 5.646 & 1,524.5 & 1.510 & 0.126 & 17.70 ms \\
+\botrule
+\end{tabular*}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig7_fw_and_routing.jpg}
+\caption{Optimization convergence and routing efficacy: (a)~Frank-Wolfe duality gap decay; (b)~delay and peak V/C at 70\% adoption.}\label{fig:fw_and_routing}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig8_penetration_and_ablation.jpg}
+\caption{Penetration and ablation analysis: (a)~delay reduction vs.\ $\eta$; (b)~30-min MAE and closed-loop delay across Variants A--F.}\label{fig:pen_and_ablation}
+\end{figure}
+
+\section{Ablation Study, Sensitivity, and CPU Latency Profiling}\label{sec:ablation}
+
+Table~\ref{tab:ablation_results} and Fig.~\ref{fig:pen_and_ablation}b quantify component contributions. Replacing per-link scaling with global scaling (Variant~C) degrades 30-min MAE by \textbf{39.4\%}, removing Kalman/PCHIP filtering (Variant~D) raises MAPE to 12.44\%, and dropout lowers 60-min RMSE from 50.84 to \textbf{47.92~veh/h}. Crucially, replacing coupled Frank-Wolfe with myopic single-path routing (Variant~E) spikes trip delay by \textbf{+230.5\%}. Sensitivity over $(\mu, \beta)$ (Fig.~\ref{fig:sens_and_lat}a) remains smooth (0.1271--0.1324~min). Measured on an 8-core AMD64 CPU (2 threads; Table~\ref{tab:runtime_prof}, Fig.~\ref{fig:sens_and_lat}b), Kalman-LSTM takes \textbf{0.69~ms} (1 link) and \textbf{1.53--2.02~ms} (48 links), plus \textbf{17.36~ms} for Frank-Wolfe---\textbf{19.38~ms} total, comfortably inside a 50~ms real-time municipal actuation budget.
+
+\begin{table}[htbp]
+\caption{Component-Wise Ablation Study (30-Min Forecast Error \& Closed-Loop Delay, $\eta=70\%$)}\label{tab:ablation_results}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lccccc@{}}
+\toprule
+\multirow{2}{*}{\textbf{Framework Variant}} & \textbf{MAE} & \textbf{RMSE} & \textbf{MAPE} & \textbf{Avg Delay} & \textbf{Peak} \\
+ & \textbf{(veh/h)} & \textbf{(veh/h)} & \textbf{(\%)} & \textbf{(min)} & \textbf{V/C} \\
+\midrule
+\textbf{Full Proposed Framework} & \textbf{20.79} & \textbf{32.31} & \textbf{11.17} & \textbf{0.1312} & \textbf{1.515} \\
+Variant A (w/o Dropout, $p=0$) & 20.15 & 31.05 & 10.79 & 0.1313 & 1.504 \\
+Variant B (Single LSTM Layer) & 20.70 & 32.18 & 10.98 & 0.1313 & 1.493 \\
+Variant C (Global Scalar Scaling) & 28.97 & 43.48 & 16.24 & 0.1314 & 1.501 \\
+Variant D (w/o Kalman/PCHIP) & 21.84 & 32.16 & 12.44 & 0.1310 & 1.493 \\
+Variant E (Myopic Shortest Path) & 20.79 & 32.31 & 11.17 & 0.4337 & 2.143 \\
+Variant F (Unguided SUE Baseline) & 20.79 & 32.31 & 11.17 & 0.1667 & 1.536 \\
+\botrule
+\end{tabular*}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig9_sensitivity_and_latency.jpg}
+\caption{Hyperparameter sensitivity and CPU profiling: (a)~delay over $(\mu, \beta)$; (b)~LSTM and Frank-Wolfe latency vs.\ 50~ms budget.}\label{fig:sens_and_lat}
+\end{figure}
+
+\begin{table}[htbp]
+\caption{Measured CPU Inference and Frank-Wolfe Profiling (AMD64 8-Core CPU, 2 Threads)}\label{tab:runtime_prof}
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lcccc@{}}
+\toprule
+\textbf{Execution Component / Batch} & \textbf{Params} & \textbf{Mean Latency} & \textbf{P95 Latency} & \textbf{Throughput} \\
+\midrule
+Kalman-LSTM (Batch $= 1$ link) & 17,814 & 0.69 ms & 1.19 ms & 1,456 inf/s \\
+Kalman-LSTM (Batch $= 16$ links) & 17,814 & 1.04 ms & 1.69 ms & 15,331 inf/s \\
+Kalman-LSTM (Batch $= 48$ links) & 17,814 & 1.53 ms & 2.18 ms & 31,290 inf/s \\
+Standard GRU (48-link step) & 8,214 & 1.94 ms & 2.55 ms & 24,746 inf/s \\
+CNN-LSTM (48-link step) & 9,158 & 1.17 ms & 1.84 ms & 40,948 inf/s \\
+STGCN-lite (48-link step) & 6,510 & 1.65 ms & 2.56 ms & 29,154 inf/s \\
+Frank-Wolfe DTA (12 ODs, 48 links) & --- & 17.36 ms & --- & 57.6 solves/s \\
+\midrule
+\textbf{End-to-End Predictive DTA Cycle} & \textbf{17,814} & \textbf{19.38 ms} & --- & \textbf{51.6 cycles/s} \\
+\botrule
+\end{tabular*}
+\end{table}
+
+\FloatBarrier
+\section{Conclusion and Future Work}\label{sec:conclusion}
+
+This paper unified neural traffic forecasting and network-wide traffic assignment by coupling a 17,814-parameter Kalman-regularized residual LSTM with a strictly convex path-based Frank-Wolfe optimizer. Mathematical analysis established strict cost positivity, acyclic AON support, $\mathcal{O}(1/m)$ convergence, and a Lipschitz forecast-perturbation bound. Closed-loop experiments verified that continuous path splitting eliminates +160\%/+230\% herding delays of greedy shortest-path routing, reduces total delay by 21.3\% vs.\ unguided SUE (within 0.66\% of oracle bounds), and runs in 19.38~ms on CPU. Future work will introduce congestion-gated load balancing $\mu(t)$ for uncongested regimes, validate on archived loop detectors paired with SUMO/MATSim microsimulation, and co-optimize signal timings.
+
+\backmatter
+
+%\bmhead{Acknowledgements}
+%The authors thank the Department of Computer Science and Engineering at %SRM University-AP for computational support.
+
+
+\def\bibfont{\normalfont\small}%
+\setlength{\bibsep}{0.25em}
+\bibliography{references}
+
+\end{document}

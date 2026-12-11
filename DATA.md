@@ -1,60 +1,37 @@
-# 📊 EdgeTraffic-LSTM-DTA Benchmark Datasets & Data Organization
+# Datasets & Simulation Specification
 
-This repository includes the exact benchmark datasets evaluated in **Section 7 / Table 3** of the manuscript:
-
-1. **Simulated Urban Telematics Grid** (`data/processed/urban_grid_7d/`)
-2. **Caltrans PeMS04 & PeMS08** (`data/raw/pems04/`, `data/raw/pems08/`)
+This repository evaluates the **Kalman-LSTM + Rolling-Horizon Frank-Wolfe DTA** pipeline primarily on a reproducible 14-day multi-sensor urban arterial grid simulation generated deterministically by `src/network_sim.py`, while retaining optional real-world Caltrans PeMS archives under `data/raw/`.
 
 ---
 
-# 📚 Included Benchmarks
+## 1. Simulated 14-Day Urban Arterial Grid (`src/network_sim.py`)
 
-| Dataset | Location in Repo | Time Span / Granularity | Spatial Coverage / Samples | Flow Statistics | Split |
-|---|---|---|---|---|---|
-| **Simulated Urban Telematics Grid** | `data/processed/urban_grid_7d/urban_telematics_7d.{csv,npz}` | 7 Days (168 h) / 60-min | 10 Intersections / 1,680 | Mean 542.4, Max 1,180.0, Std 214.6 veh/h | 80:20 chronological |
-| **Caltrans PeMS04** | `data/raw/pems04/{pems04.npz,distance.csv}` | 59 Days / 5-min | 307 Detectors / 16,992 | Mean 211.7 veh/5min, Max 919.0 | 80:20 chronological |
-| **Caltrans PeMS08** | `data/raw/pems08/{pems08.npz,distance.csv}` | 62 Days / 5-min | 170 Detectors / 17,856 | Mean 230.7 veh/5min, Max 1,147.0 | 80:20 chronological |
+Generated deterministically via `generate_telemetry_dataset(n_days=14, steps_per_day=96, seed=42)`:
 
----
-
-# 🏗️ Directory Hierarchy
-
-```text
-data/
-│
-├── raw/
-│   ├── pems04/
-│   │   ├── pems04.npz                  # (16992, 307, 3): [flow, occupancy, speed]
-│   │   └── distance.csv                # Road sensor graph edge distances
-│   └── pems08/
-│       ├── pems08.npz                  # (17856, 170, 3): [flow, occupancy, speed]
-│       └── distance.csv                # Road sensor graph edge distances
-│
-└── processed/
-    └── urban_grid_7d/
-        ├── urban_telematics_7d.csv     # 1,680 rows (168 h × 10 intersections)
-        └── urban_telematics_7d.npz     # (168, 10, 3): [flow, speed, occupancy]
-```
+| Attribute | Specification |
+|---|---|
+| **Network Topology** | 16 junctions (4x4 signalized grid), 48 directed links, 12 cross-network OD pairs |
+| **Link Hierarchy** | Inner CBD ring (`1,400 veh/h`, `50 km/h`, `0.90 km`), secondary arterials (`1,200 veh/h`, `55 km/h`, `1.15 km`), outer feeders (`1,000 veh/h`, `60 km/h`, `1.40 km`) |
+| **Time Span & Resolution** | 14 days at $\Delta t = 15$-minute resolution (`1,344` steps x `48` links = **64,512 observations**) |
+| **Demand & Perturbations** | Bimodal morning (`08:00–09:30`) and evening (`17:30–19:00`) surges, weekend scaling (`78%`), AR(1) fluctuations, Day 12 morning `+22%` demand surge, Day 12 afternoon `-40%` capacity incident on Links 18–19 |
+| **Flow Statistics** | Mean flow `252.08 veh/h`, Max `2,103.70 veh/h`, Std `290.25 veh/h` |
+| **Sensor Noise & Dropouts** | Gaussian flow noise ($\sigma_q = 16$) + `4.06%` missing telemetry rate (short dropouts & multi-step outages) |
+| **Chronological Split** | Train: Days 1–9 (`864` steps) \| Validation: Days 10–11 (`192` steps) \| Test: Days 12–14 (`288` steps) |
+| **Input Window & Targets** | Lookback $T = 12$ steps (3 hours), $d = 5$ channels $[\tilde{q}, \tilde{v}, \tilde{o}, \sin(\omega t), \cos(\omega t)]$ -> joint $(q, o)$ at 15-, 30-, and 60-min horizons |
 
 ---
 
-# 🔄 Loading & Preprocessing Protocol (Stage 01)
+## 2. Optional External Benchmark Archives (`data/raw/`)
 
-```python
-from src.stage01_telematic_preprocessing import load_pems_dataset
+Standard Caltrans Performance Measurement System (PeMS) archives are preserved under `data/raw/` for optional multi-sensor sequence loading via `src/pems_loader.py`:
 
-pems04, dist04 = load_pems_dataset("pems04", data_root="data/raw")
-# pems04.shape -> (16992, 307, 3) reordered to [flow, speed, occupancy]
-```
-
-1. **Discrete Linear Kalman Anomaly Filtering:** Suppresses Gaussian measurement noise and short packet drops ($A = C = 1$, $Q$, $R$).
-2. **Cubic Hermite Spline Imputation:** Reconstructs sensor outages exceeding $\Delta t > 3$ intervals.
-3. **Adaptive Min-Max Scaling:** Normalizes heterogeneous feature scales into $[\xi_{\min}, \xi_{\max}] = [0, 1]$.
-4. **Chronological Sequence Windowing:** Constructs sliding lookback tensors $\mathbf{X}_t \in \mathbb{R}^{24 \times 3}$ under an 80%/20% chronological train/test split.
+| Archive | Location | Shape | Channels |
+|---|---|---|---|
+| **PeMS04** | `data/raw/pems04/pems04.npz`, `distance.csv` | `(16992, 307, 3)` | Reordered by `load_pems_dataset()` to `[flow, speed, occupancy]` |
+| **PeMS08** | `data/raw/pems08/pems08.npz`, `distance.csv` | `(17856, 170, 3)` | Reordered by `load_pems_dataset()` to `[flow, speed, occupancy]` |
 
 ---
 
-# 📜 Dataset Provenance & Licensing Notice
+## 3. Experimental Outputs (`results/`)
 
-- **MIT License Scope:** The repository's [MIT License](LICENSE) covers **only the source code and scripts** (`src/`, `tests/`) authored by the manuscript authors.
-- **Caltrans PeMS04 / PeMS08 Provenance:** The `pems04.npz`, `pems08.npz`, and `distance.csv` files are the standard public Caltrans Performance Measurement System ([PeMS](https://pems.dot.ca.gov/)) benchmark archives as packaged in the open traffic-forecasting literature (e.g., ASTGCN), included here for full experimental reproducibility under their original public benchmark terms.
+Running `python src/run_experiments.py` reproduces [`results/results.json`](results/results.json) (committed in this repository) and writes full tensor traces (`results/arrays.npz`) consumed by `src/generate_figures.py` to render `paper/figures/fig1..fig9.jpg`.

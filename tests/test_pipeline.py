@@ -1,159 +1,170 @@
-"""Automated unit & integration tests verifying paper-code alignment across all 5 stages."""
+"""Unit tests for the Kalman-LSTM + Rolling-Horizon Frank-Wolfe DTA framework."""
 
+import json
 import unittest
+from pathlib import Path
+
 import numpy as np
 import torch
 
-from src.benchmarks_reference import TABLE2_TOTAL_PARAMS, TABLE3_DATASETS
-from src.stage01_telematic_preprocessing import (
-    AdaptiveMinMaxScaler,
-    PreprocessingConfig,
-    build_sequence_windows,
-    generate_urban_telematics_grid,
-    kalman_denoise_1d,
-    load_pems_dataset,
-    preprocess_telemetry_grid,
+from src.models import (
+    CNNLSTMModel,
+    ProposedStackedLSTM,
+    SpatioTemporalGCN,
+    StandardGRUModel,
+    count_parameters,
 )
-from src.stage02_deep_sequence_lstm import L2RegularizedMSELoss, LSTMConfig, StackedTrafficLSTM
-from src.stage03_dynamic_graph_routing import (
-    GraphRoutingConfig,
-    bpr_latency,
-    build_sample_road_network,
-    composite_edge_cost,
-    evaluate_adoption_sweep,
-    select_optimal_dynamic_route,
-    update_graph_edge_costs,
+from src.network_sim import (
+    bpr_travel_time,
+    build_urban_grid,
+    generate_telemetry_dataset,
+    get_od_pairs,
+    precompute_k_paths,
 )
-from src.stage04_training_evaluation import (
-    TrainingConfig,
-    build_all_baselines,
-    compute_regression_metrics,
-    paired_t_test,
-    predict_flows,
-    train_stacked_lstm,
-)
-from src.stage05_ablation_edge_profiling import (
-    build_ablation_model,
-    evaluate_weight_sensitivity,
-    profile_edge_inference,
-    run_ablation_suite,
+from src.pems_loader import load_pems_dataset
+from src.preprocessing import kalman_and_impute_channel, preprocess_telemetry
+from src.routing_dta import (
+    marginal_link_costs,
+    solve_frank_wolfe_dta,
+    solve_greedy_shortest_path,
+    system_objective,
 )
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
-class TestEdgeTrafficPipeline(unittest.TestCase):
-    def test_stage01_exact_table3_urban_grid_and_kalman(self) -> None:
-        cfg = PreprocessingConfig()
-        raw = generate_urban_telematics_grid(cfg.num_intersections, cfg.total_hours, seed=cfg.seed)
-        self.assertEqual(raw.shape, (168, 10, 3))
-        ref = TABLE3_DATASETS["Simulated Urban Grid"]
-        self.assertAlmostEqual(float(raw[..., 0].mean()), ref["mean"], places=1)
-        self.assertAlmostEqual(float(raw[..., 0].max()), ref["max"], places=1)
-        self.assertAlmostEqual(float(raw[..., 0].std()), ref["std"], places=1)
 
-        corrupted = raw[:, 0, 0].copy()
-        corrupted[40:45] = np.nan
-        cleaned = kalman_denoise_1d(corrupted, cfg.kalman_process_noise, cfg.kalman_measurement_noise, cfg.outage_gap_threshold)
-        self.assertFalse(np.isnan(cleaned).any())
+class TestHybridSequenceFrankWolfeDTA(unittest.TestCase):
+    def test_urban_grid_topology_and_od_pairs(self):
+        G = build_urban_grid()
+        self.assertEqual(G.number_of_nodes(), 16)
+        self.assertEqual(G.number_of_edges(), 48)
+        caps = {data["capacity"] for _, _, data in G.edges(data=True)}
+        self.assertEqual(caps, {1000.0, 1200.0, 1400.0})
 
-        denoised = preprocess_telemetry_grid(raw)
-        scaler = AdaptiveMinMaxScaler(0.0, 1.0).fit(denoised[:134])
-        normed = scaler.transform(denoised)
-        x_tr, y_tr = build_sequence_windows(normed[:134], lookback=24, horizon=2)
-        self.assertEqual(x_tr.shape[1:], (24, 3))
-        self.assertEqual(y_tr.shape, (x_tr.shape[0], 1))
+        od_pairs = get_od_pairs()
+        self.assertEqual(len(od_pairs), 12)
+        path_dict = precompute_k_paths(G, od_pairs, K=5)
+        self.assertEqual(len(path_dict), 12)
+        for paths in path_dict.values():
+            self.assertEqual(len(paths), 5)
 
-    def test_stage01_included_pems04_pems08_benchmarks(self) -> None:
-        p04, d04 = load_pems_dataset("pems04", "data/raw")
-        self.assertEqual(p04.shape, (16992, 307, 3))
-        self.assertGreater(len(d04), 0)
+    def test_telemetry_generator_and_kalman_pchip_preprocessing(self):
+        data = generate_telemetry_dataset(n_days=2, steps_per_day=96, seed=42)
+        self.assertEqual(data["q_true"].shape, (192, 48))
+        self.assertEqual(data["q_obs"].shape, (192, 48))
+        self.assertGreater(int(data["missing_mask"].sum()), 0)
 
-        p08, d08 = load_pems_dataset("pems08", "data/raw")
-        self.assertEqual(p08.shape, (17856, 170, 3))
-        self.assertGreater(len(d08), 0)
+        # Verify PCHIP + Kalman on explicit multi-step outage (> 3 steps) and short dropout (<= 3)
+        series = np.linspace(100.0, 200.0, 40)
+        series[8:10] = np.nan   # short 2-step dropout
+        series[20:26] = np.nan  # extended 6-step outage
+        filtered = kalman_and_impute_channel(series, q_proc=25.0, r_meas=25.0)
+        self.assertEqual(filtered.shape, (40,))
+        self.assertFalse(np.isnan(filtered).any())
 
-    def test_stage02_exact_30241_param_count_matching_table2(self) -> None:
-        cfg = LSTMConfig()
-        model = StackedTrafficLSTM(cfg)
-        audit = model.parameter_audit()
-        self.assertEqual(audit["lstm1"], 17664)
-        self.assertEqual(audit["lstm2"], 12416)
-        self.assertEqual(audit["batch_norm_total"], 128)
-        self.assertEqual(audit["head"], 33)
-        self.assertEqual(audit["total_params"], TABLE2_TOTAL_PARAMS)
-
-        x = torch.randn(8, 24, 3)
-        y = torch.randn(8, 1)
-        out = model(x)
-        self.assertEqual(tuple(out.shape), (8, 1))
-
-        loss = L2RegularizedMSELoss(l2_lambda=1e-4)(out, y, model)
-        loss.backward()
-        self.assertIsNotNone(model.head.weight.grad)
-
-    def test_stage03_bpr_yen_acyclic_and_delay_reduction(self) -> None:
-        tau_low = bpr_latency(500.0, 1000.0, 4.0)
-        tau_high = bpr_latency(1000.0, 1000.0, 4.0)
-        self.assertAlmostEqual(tau_low, 4.0 * (1.0 + 0.15 * (0.5 ** 4)), places=6)
-        self.assertAlmostEqual(tau_high, 4.6, places=6)
-
-        cost = composite_edge_cost(500.0, 0.35, 1000.0, 4.0, alpha=0.40, beta=0.35, gamma=0.25)
-        self.assertGreater(cost, 0.25)
-
-        g = build_sample_road_network()
-        flows = {("V1", "V2"): 1080.0, ("V2", "V5"): 1180.0, ("V1", "V3"): 480.0, ("V3", "V5"): 520.0}
-        occs = {("V1", "V2"): 0.90, ("V2", "V5"): 0.95, ("V1", "V3"): 0.35, ("V3", "V5"): 0.40}
-        cfg = GraphRoutingConfig()
-        update_graph_edge_costs(g, flows, occs, cfg)
-        decision = select_optimal_dynamic_route(g, "V1", "V5", cfg)
-        self.assertTrue(decision.is_acyclic)
-        self.assertEqual(decision.optimal_path[0], "V1")
-        self.assertEqual(decision.optimal_path[-1], "V5")
-
-        sweep = evaluate_adoption_sweep(rates=(0.0, 0.3, 0.8))
-        self.assertGreater(sweep[-1]["delay_reduction_pct"], 0.0)
-
-    def test_stage04_all_eight_baselines_and_trainer(self) -> None:
-        raw = generate_urban_telematics_grid(num_intersections=4, total_hours=96, seed=7)
-        scaler = AdaptiveMinMaxScaler().fit(raw[:76])
-        normed = scaler.transform(raw)
-        x_tr, y_tr = build_sequence_windows(normed[:76], lookback=24, horizon=1)
-        x_te, y_te = build_sequence_windows(normed[52:], lookback=24, horizon=1)
-
-        baselines = build_all_baselines(epochs=2, batch_size=16)
-        self.assertEqual(len(baselines), 8)
-        for name, base_model in baselines.items():
-            base_model.fit(x_tr, y_tr)
-            preds = base_model.predict(x_te)
-            self.assertEqual(preds.shape, y_te.shape, f"Shape mismatch for {name}")
-
-        model, hist = train_stacked_lstm(x_tr, y_tr, LSTMConfig(), TrainingConfig(epochs=3, batch_size=16))
-        self.assertEqual(len(hist["train_loss"]), 3)
-        preds = predict_flows(model, x_te)
-        metrics = compute_regression_metrics(
-            scaler.inverse_transform_feature(y_te, 0),
-            scaler.inverse_transform_feature(preds, 0),
+        q_clean, v_clean, o_clean = preprocess_telemetry(
+            data["q_obs"], data["v_obs"], data["o_obs"]
         )
-        self.assertGreaterEqual(metrics["rmse"], metrics["mae"])
+        self.assertEqual(q_clean.shape, (192, 48))
+        self.assertFalse(np.isnan(q_clean).any())
+        self.assertFalse(np.isnan(v_clean).any())
+        self.assertFalse(np.isnan(o_clean).any())
+        self.assertTrue(np.all(q_clean >= 0.0))
+        self.assertTrue(np.all((v_clean >= 5.0) & (v_clean <= 80.0)))
+        self.assertTrue(np.all((o_clean >= 0.005) & (o_clean <= 0.99)))
 
-        sig = paired_t_test(np.full(30, 12.7), np.full(30, 14.2) + np.linspace(-0.3, 0.3, 30))
-        self.assertLess(sig["p_value"], 0.001)
+    def test_model_parameter_counts_and_shapes(self):
+        prop = ProposedStackedLSTM(input_dim=5, hidden1=48, hidden2=24, out_dim=6, dropout_p=0.15)
+        self.assertEqual(count_parameters(prop), 17814)
+        self.assertEqual(sum(p.numel() for p in prop.lstm1.parameters()), 10560)
+        self.assertEqual(sum(p.numel() for p in prop.lstm2.parameters()), 7104)
+        self.assertEqual(sum(p.numel() for p in prop.fc.parameters()), 150)
 
-    def test_stage05_all_ablations_sensitivity_and_profiler(self) -> None:
-        for var in ("full", "wo_dropout", "single_lstm", "wo_norm", "wo_routing"):
-            m = build_ablation_model(var)
-            prof = profile_edge_inference(m, warmup_runs=2, benchmark_runs=10)
-            self.assertGreater(prof["throughput_inf_s"], 0.0)
+        gru = StandardGRUModel(input_dim=5, hidden=48, out_dim=6)
+        self.assertEqual(count_parameters(gru), 8214)
 
-        raw = generate_urban_telematics_grid(num_intersections=4, total_hours=96, seed=7)
-        ab_res = run_ablation_suite(raw, split_idx=76, lookback=24, horizon=1, epochs=2, batch_size=16)
-        self.assertEqual(len(ab_res), 5)
-        self.assertEqual(ab_res["Variant D (w/o Graph Routing)"]["mae"], ab_res["Full Proposed Framework"]["mae"])
+        cnn_lstm = CNNLSTMModel(input_dim=5, channels=32, hidden=32, out_dim=6)
+        self.assertEqual(count_parameters(cnn_lstm), 9158)
 
-        g = build_sample_road_network()
-        flows = {("V1", "V2"): 900.0, ("V2", "V5"): 950.0, ("V1", "V3"): 500.0, ("V3", "V5"): 550.0}
-        occs = {("V1", "V2"): 0.70, ("V2", "V5"): 0.75, ("V1", "V3"): 0.40, ("V3", "V5"): 0.42}
-        surface = evaluate_weight_sensitivity(g, flows, occs, step=0.25)
-        self.assertGreater(len(surface), 0)
+        A_hat = torch.eye(48, dtype=torch.float32)
+        stgcn = SpatioTemporalGCN(A_hat, input_dim=5, gcn_dim=24, hidden=32, out_dim=6)
+        self.assertEqual(count_parameters(stgcn), 6510)
+
+        x = torch.randn(8, 12, 5)
+        self.assertEqual(prop(x).shape, (8, 6))
+        self.assertEqual(gru(x).shape, (8, 6))
+        self.assertEqual(cnn_lstm(x).shape, (8, 6))
+        self.assertEqual(stgcn(torch.randn(2, 12, 48, 5)).shape, (2, 48, 6))
+
+        # Ablation variants preserve expected architectural toggles
+        no_drop = ProposedStackedLSTM(use_dropout=False)
+        single = ProposedStackedLSTM(single_layer=True)
+        self.assertEqual(count_parameters(no_drop), 17814)
+        self.assertLess(count_parameters(single), 17814)
+
+    def test_frank_wolfe_dta_convergence_and_cost_positivity(self):
+        G = build_urban_grid()
+        od_pairs = get_od_pairs()
+        path_dict = precompute_k_paths(G, od_pairs, K=5)
+        n_edges = G.number_of_edges()
+
+        t0 = np.array([G[u][v]["t0"] for u, v in sorted(G.edges(), key=lambda e: G[e[0]][e[1]]["eid"])])
+        cap = np.array([G[u][v]["capacity"] for u, v in sorted(G.edges(), key=lambda e: G[e[0]][e[1]]["eid"])])
+        for u, v, d in G.edges(data=True):
+            t0[d["eid"]] = d["t0"]
+            cap[d["eid"]] = d["capacity"]
+
+        f_bg = np.full(n_edges, 120.0)
+        occ_hat = np.full(n_edges, 0.20)
+        guided_demands = np.full(len(od_pairs), 300.0)
+
+        costs = marginal_link_costs(f_bg, t0, cap, occ_hat)
+        self.assertTrue(np.all(costs >= t0))
+
+        tt = bpr_travel_time(f_bg, t0, cap)
+        self.assertTrue(np.all(tt >= t0))
+
+        guided_f, path_splits, history, elapsed_ms = solve_frank_wolfe_dta(
+            guided_demands, f_bg, occ_hat, path_dict, t0, cap, n_edges, max_iter=25, tol=1e-4
+        )
+        self.assertEqual(guided_f.shape, (n_edges,))
+        self.assertEqual(len(path_splits), len(od_pairs))
+        for split in path_splits:
+            self.assertAlmostEqual(float(split.sum()), 1.0, places=6)
+            self.assertTrue(np.all(split >= -1e-9))
+
+        # Monotonic decrease in system objective Phi(f) across FW iterations
+        phis = [row[1] for row in history]
+        for a, b in zip(phis[:-1], phis[1:]):
+            self.assertLessEqual(b, a + 1e-6)
+        self.assertLess(history[-1][3], history[0][3])
+        self.assertGreater(elapsed_ms, 0.0)
+
+        # Single-path greedy sanity check
+        greedy_f = solve_greedy_shortest_path(guided_demands, f_bg, occ_hat, path_dict, t0, cap, n_edges)
+        phi_fw = system_objective(f_bg + guided_f, t0, cap, occ_hat)
+        phi_greedy = system_objective(f_bg + greedy_f, t0, cap, occ_hat)
+        self.assertLessEqual(phi_fw, phi_greedy)
+
+    def test_verified_results_json_and_optional_pems(self):
+        res_path = REPO_ROOT / "results" / "results.json"
+        self.assertTrue(res_path.exists())
+        results = json.loads(res_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(results["dataset"]["n_nodes"], 16)
+        self.assertEqual(results["dataset"]["n_edges"], 48)
+        self.assertEqual(results["dataset"]["n_days"], 14)
+        self.assertEqual(results["dataset"]["total_samples"], 64512)
+        self.assertEqual(results["layer_params"]["total"], 17814)
+        self.assertLess(
+            results["routing"]["predictive_fw"]["avg_delay_min"],
+            results["routing"]["myopic_greedy"]["avg_delay_min"],
+        )
+
+        pems04 = REPO_ROOT / "data" / "raw" / "pems04" / "pems04.npz"
+        if pems04.exists():
+            arr, _ = load_pems_dataset("pems04", data_root=str(REPO_ROOT / "data" / "raw"))
+            self.assertEqual(arr.shape, (16992, 307, 3))
 
 
 if __name__ == "__main__":
